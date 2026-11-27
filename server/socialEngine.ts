@@ -1429,7 +1429,8 @@ export async function sendFriendChatMessage(
   }
 
   const kind = payload.kind ?? 'text';
-  let text = String(payload.text ?? '').trim().slice(0, 400);
+  const maxLen = kind === 'milestone' ? 1800 : 400;
+  let text = String(payload.text ?? '').trim().slice(0, maxLen);
   let gameInvite: ChatGameInvitePayload | undefined;
 
   if (kind === 'game_invite') {

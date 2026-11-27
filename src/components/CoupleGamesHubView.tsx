@@ -22,6 +22,7 @@ interface CoupleGamesHubViewProps {
   onClearInitialGame?: () => void;
   onJoinCode: () => void;
   onCreateWordBattle: () => void;
+  onOpenSoloStoryChain: () => void;
   onCreateCoupleRoom: (
     gameId: CoupleGameId,
     totalRounds: number,
@@ -54,6 +55,7 @@ export function CoupleGamesHubView({
   onClearInitialGame,
   onJoinCode,
   onCreateWordBattle,
+  onOpenSoloStoryChain,
   onCreateCoupleRoom,
 }: CoupleGamesHubViewProps) {
   const [filter, setFilter] = useState<'All' | 'Word Duel' | CoupleGameCategory>('All');
@@ -176,7 +178,7 @@ export function CoupleGamesHubView({
             Relationship &amp; Party Games
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-500">
-            Play Word Battle or any of the 15 interactive relationship games with wagers, lifelines, streaks, and live partner sync.
+            Play Word Battle or any of the {COUPLE_GAMES_CATALOG.length} interactive relationship &amp; story games with wagers, lifelines, streaks, and live partner sync.
           </p>
         </div>
 
@@ -261,17 +263,28 @@ export function CoupleGamesHubView({
               <p className="mt-2 text-sm leading-relaxed text-slate-600">{game.tagline}</p>
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
+            <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
               <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
-                {game.defaultRounds} rounds default
+                {game.defaultRounds} {game.id === 'sentence_chain' ? 'turns' : 'rounds'} default
               </span>
-              <button
-                type="button"
-                onClick={() => openGameSetup(game)}
-                className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" /> Play
-              </button>
+              <div className="flex items-center gap-2">
+                {game.id === 'sentence_chain' && (
+                  <button
+                    type="button"
+                    onClick={onOpenSoloStoryChain}
+                    className="flex min-h-[42px] items-center gap-1 rounded-2xl border border-[#FF4E1A]/40 bg-[#FFF3EE] px-3 py-2 text-xs font-bold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+                  >
+                    Solo AI
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openGameSetup(game)}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" /> Play
+                </button>
+              </div>
             </div>
           </article>
         ))}
@@ -448,14 +461,28 @@ export function CoupleGamesHubView({
                 </p>
               )}
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#FF4E1A] px-6 py-3 text-base font-bold text-white shadow-sm hover:bg-[#E63E0D] disabled:opacity-50"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                {submitting ? 'Opening Room...' : 'Create Live Room'}
-              </button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {selectedGame.id === 'sentence_chain' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedGame(null);
+                      onOpenSoloStoryChain();
+                    }}
+                    className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[#FF4E1A] bg-[#FFF3EE] px-4 py-3 text-sm font-bold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+                  >
+                    Play Solo with AI
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#FF4E1A] px-6 py-3 text-base font-bold text-white shadow-sm hover:bg-[#E63E0D] disabled:opacity-50"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  {submitting ? 'Opening Room...' : 'Create Live Room'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

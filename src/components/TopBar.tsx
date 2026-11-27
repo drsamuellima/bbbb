@@ -12,7 +12,8 @@ export type AppScreen =
   | 'join'
   | 'room'
   | 'packs'
-  | 'party-lobby';
+  | 'party-lobby'
+  | 'story-chain';
 
 interface TopBarProps {
   activeScreen: AppScreen;
@@ -74,7 +75,7 @@ export function TopBar({
             type="button"
             onClick={() => onNavigate('couple-games')}
             className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
-              activeScreen === 'couple-games' || activeScreen === 'create' ? 'text-[#FF4E1A]' : ''
+              activeScreen === 'couple-games' || activeScreen === 'create' || activeScreen === 'story-chain' ? 'text-[#FF4E1A]' : ''
             }`}
           >
             Find Game

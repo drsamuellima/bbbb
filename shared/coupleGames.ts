@@ -13,11 +13,51 @@ export type CoupleGameId =
   | 'connect_four'
   | 'memory_match'
   | 'partner_hangman'
-  | 'heartbeat_sync';
+  | 'heartbeat_sync'
+  | 'sentence_chain';
 
 export type CoupleGameCategory = 'Connection' | 'Creative' | 'Strategy' | 'Trivia & Words' | 'Reflex';
 export type CoupleDeckTheme = 'mixed' | 'playful' | 'deep' | 'travel';
 export type CoupleVariantMode = 'standard' | 'tactical';
+
+export type StoryChainGenre =
+  | 'Random'
+  | 'Mystery'
+  | 'Sci-Fi'
+  | 'Fantasy'
+  | 'Cozy Romance'
+  | 'Adventure'
+  | 'Comedy'
+  | 'Thriller';
+
+export interface StoryChainEntry {
+  id: string;
+  turnNumber: number;
+  authorType: 'player' | 'partner' | 'ai';
+  authorId: string;
+  authorName: string;
+  authorAvatar?: string;
+  sentence: string;
+  ruleReminder?: string | null;
+  isEnding?: boolean;
+  createdAt: string;
+}
+
+export interface SoloStorySession {
+  id: string;
+  userId: string;
+  title: string;
+  genre: StoryChainGenre;
+  status: 'active' | 'completed';
+  turnCount: number;
+  maxTurns: number;
+  entries: StoryChainEntry[];
+  lastReminder: string | null;
+  compiledStory: string | null;
+  endingOffer: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
 
 export interface CoupleRoomConfig {
   deckTheme: CoupleDeckTheme;
@@ -231,6 +271,20 @@ export const COUPLE_GAMES_CATALOG: CoupleGameDefinition[] = [
     mechanicLabel: 'Chrono Pulse Reflex',
     tacticalLabel: 'Dynamic Shift Targets (4.00s–7.50s)',
   },
+  {
+    id: 'sentence_chain',
+    number: 16,
+    title: 'Sentence Chain Story',
+    category: 'Creative',
+    tagline: 'Co-write an evolving story strictly one sentence at a time with plot pacing, AI co-author twists, and instant compile.',
+    howToPlay: 'Pick a genre or open with Sentence #1. Take turns adding strictly ONE sentence per turn through turns 12–16 until [THE END]. Type COMPILE or READ FULL STORY anytime.',
+    defaultRounds: 14,
+    roundOptions: [12, 14, 16],
+    mechanicLabel: '1-Sentence Chain + Compile',
+    tacticalLabel: 'AI Co-Author Twists Enabled',
+    supportsThemes: true,
+    supportsTimer: true,
+  },
 ];
 
 export interface CouplePlayer {
@@ -276,6 +330,9 @@ export interface CoupleMatchSummary {
   totalPointsEarned: number;
   alignedRounds: number;
   rounds: CoupleRoundHistoryEntry[];
+  compiledStory?: string | null;
+  storyGenre?: StoryChainGenre | null;
+  storyEntries?: StoryChainEntry[];
 }
 
 export type CouplePhase = 'waiting' | 'active' | 'round_complete' | 'completed';
@@ -348,6 +405,15 @@ export interface CoupleRoundPublicData {
   syncStartedAtMs?: number | null;
   myElapsedSeconds?: number | null;
   revealedTimings?: Record<string, number>;
+  // Sentence Chain Story
+  storyEntries?: StoryChainEntry[];
+  storyGenre?: StoryChainGenre;
+  storyTurnNumber?: number;
+  storyTargetTurns?: number;
+  storyEnded?: boolean;
+  storyCompiled?: string | null;
+  storyRuleReminder?: string | null;
+  storyAiAvailable?: boolean;
   // Shared timing & outcomes
   roundStartedAtMs?: number | null;
   outcomeTitle?: string;
@@ -424,4 +490,8 @@ export type CoupleActionPayload =
   | { kind: 'guess_letter'; letter: string }
   | { kind: 'use_vowel_lifeline' }
   | { kind: 'start_heartbeat_clock' }
-  | { kind: 'lock_heartbeat'; elapsedSeconds?: number };
+  | { kind: 'lock_heartbeat'; elapsedSeconds?: number }
+  | { kind: 'set_story_genre'; genre: StoryChainGenre }
+  | { kind: 'submit_story_sentence'; text: string; requestEnd?: boolean }
+  | { kind: 'trigger_ai_story_turn'; requestEnd?: boolean }
+  | { kind: 'compile_story' };

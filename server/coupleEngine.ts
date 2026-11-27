@@ -2,6 +2,15 @@ import crypto from 'node:crypto';
 import { db } from './db.ts';
 import { generateRoomCode, normalizeAnswer } from './gameEngine.ts';
 import {
+  STORY_GENRES,
+  compileStoryEntries,
+  generateAiStorySentence,
+  isCompileStoryCommand,
+  isStoryAiConfigured,
+  parseStrictOneSentence,
+  userSignalsEnding,
+} from './storyChainEngine.ts';
+import {
   COUPLE_GAMES_CATALOG,
   type CoupleActionPayload,
   type CoupleDeckTheme,
@@ -16,6 +25,8 @@ import {
   type CoupleRoundPublicData,
   type PublicCoupleRoomState,
   type SketchStroke,
+  type StoryChainEntry,
+  type StoryChainGenre,
 } from '../shared/coupleGames.ts';
 import type { PlayerProfile } from '../shared/types.ts';
 import {
@@ -121,6 +132,13 @@ interface InternalRoundState {
   targetSeconds?: number;
   syncStartedAtMs?: number | null;
   timings?: Record<string, number>;
+  // Sentence Chain Story
+  storyEntries?: StoryChainEntry[];
+  storyGenre?: StoryChainGenre;
+  storyTargetTurns?: number;
+  storyEnded?: boolean;
+  storyCompiled?: string | null;
+  storyRuleReminder?: string | null;
   // Shared timestamps & outcomes
   roundStartedAtMs?: number | null;
   outcomeTitle?: string;
@@ -251,12 +269,26 @@ function buildMaskedPattern(phrase: string, revealIndices: Set<number>): string 
     .join('');
 }
 
+function defaultGenreForTheme(theme: CoupleDeckTheme): StoryChainGenre {
+  switch (theme) {
+    case 'playful':
+      return 'Comedy';
+    case 'deep':
+      return 'Mystery';
+    case 'travel':
+      return 'Adventure';
+    default:
+      return 'Random';
+  }
+}
+
 function buildRoundForGame(
   gameId: CoupleGameId,
   roundNumber: number,
   players: CouplePlayerRow[],
   usedIndices: number[],
-  config: CoupleRoomConfig
+  config: CoupleRoomConfig,
+  totalRoundsOverride?: number
 ): InternalRoundState {
   const actor = players[(roundNumber - 1) % players.length];
   const base: InternalRoundState = {
@@ -457,6 +489,22 @@ function buildRoundForGame(
         timings: {},
       };
     }
+    case 'sentence_chain': {
+      const targetTurns =
+        typeof totalRoundsOverride === 'number' && totalRoundsOverride >= 12 && totalRoundsOverride <= 16
+          ? totalRoundsOverride
+          : 14;
+      return {
+        ...base,
+        stage: 'chaining',
+        storyEntries: [],
+        storyGenre: defaultGenreForTheme(config.deckTheme),
+        storyTargetTurns: targetTurns,
+        storyEnded: false,
+        storyCompiled: null,
+        storyRuleReminder: null,
+      };
+    }
   }
 }
 
@@ -517,6 +565,14 @@ function redactRoundForViewer(
     pairStreak: round.pairStreak ?? 0,
     targetSeconds: round.targetSeconds,
     syncStartedAtMs: round.syncStartedAtMs ?? null,
+    storyEntries: round.storyEntries,
+    storyGenre: round.storyGenre,
+    storyTurnNumber: round.storyEntries ? round.storyEntries.length + (round.storyEnded ? 0 : 1) : undefined,
+    storyTargetTurns: round.storyTargetTurns,
+    storyEnded: round.storyEnded,
+    storyCompiled: round.storyCompiled ?? null,
+    storyRuleReminder: round.storyRuleReminder ?? null,
+    storyAiAvailable: round.gameId === 'sentence_chain' ? isStoryAiConfigured() : undefined,
     roundStartedAtMs: round.roundStartedAtMs ?? null,
     outcomeTitle: round.outcomeTitle,
     outcomeDetail: round.outcomeDetail,
@@ -614,6 +670,15 @@ function buildMatchSummary(
     totalPointsEarned,
     alignedRounds,
     rounds: meta.history,
+    ...(room.game_id === 'sentence_chain' && meta.round
+      ? {
+          compiledStory:
+            meta.round.storyCompiled ??
+            (meta.round.storyEntries ? compileStoryEntries(meta.round.storyEntries) : null),
+          storyGenre: meta.round.storyGenre ?? null,
+          storyEntries: meta.round.storyEntries ?? [],
+        }
+      : {}),
   };
 }
 
@@ -800,13 +865,17 @@ function saveRoundState(
 ): void {
   const now = new Date().toISOString();
   const isDone = status === 'completed';
+  const effectiveRoundNumber =
+    room.game_id === 'sentence_chain'
+      ? Math.max(1, meta.round?.storyEntries?.length ?? room.current_round)
+      : (meta.round?.roundNumber ?? room.current_round);
   db.prepare(
     `UPDATE couple_rooms
      SET status = ?, current_round = ?, sync_matches_count = sync_matches_count + ?, state_json = ?, last_action_summary = ?, completed_at = ?
      WHERE id = ?`
   ).run(
     status,
-    meta.round?.roundNumber ?? room.current_round,
+    effectiveRoundNumber,
     syncIncrement,
     JSON.stringify(meta),
     summary,
@@ -898,8 +967,13 @@ export function startCoupleMatch(roomCode: string, userId: string): void {
   if (players.length < 2) throw new Error('Wait for your partner to join first.');
 
   const meta = normalizeMeta(room.state_json);
-  meta.round = buildRoundForGame(room.game_id, 1, players, meta.usedIndices, meta.config);
-  saveRoundState(room, meta, 'active', `Round 1 started!`);
+  meta.round = buildRoundForGame(room.game_id, 1, players, meta.usedIndices, meta.config, room.total_rounds);
+  saveRoundState(
+    room,
+    meta,
+    'active',
+    room.game_id === 'sentence_chain' ? 'Story opened · Write Sentence #1!' : 'Round 1 started!'
+  );
 }
 
 export function nextCoupleRound(roomCode: string, userId: string): void {
@@ -965,7 +1039,7 @@ export function rematchCoupleGame(roomCode: string, userId: string): void {
     maxSyncStreak: 0,
     lastReaction: null,
     history: [],
-    round: buildRoundForGame(room.game_id, 1, players, [], prevMeta.config),
+    round: buildRoundForGame(room.game_id, 1, players, [], prevMeta.config, room.total_rounds),
   };
 
   db.prepare(
@@ -1018,7 +1092,7 @@ export function switchCoupleGame(
     maxSyncStreak: 0,
     lastReaction: null,
     history: [],
-    round: buildRoundForGame(def.id, 1, players, [], nextConfig),
+    round: buildRoundForGame(def.id, 1, players, [], nextConfig, nextRounds),
   };
 
   db.prepare(
@@ -1099,11 +1173,11 @@ function checkConnectFourWinner(board: Array<Array<number | null>>): { winnerSea
   return { winnerSeat: null, cells: [] };
 }
 
-export function handleCoupleGameAction(
+export async function handleCoupleGameAction(
   roomCode: string,
   userId: string,
   action: CoupleActionPayload
-): void {
+): Promise<void> {
   const room = db
     .prepare('SELECT * FROM couple_rooms WHERE room_code = ?')
     .get(roomCode.toUpperCase()) as unknown as CoupleRoomRow | undefined;
@@ -1950,11 +2024,186 @@ export function handleCoupleGameAction(
             (syncBonus > 0 ? ` · Couple Sync Bonus (+2 pts each, Δ${syncDiff.toFixed(2)}s)!` : '');
           finalizeRoundOutcome(room, meta, round.outcomeTitle, syncBonus > 0);
         } else {
-          saveRoundState(room, meta, 'active', `${caller.display_name} locked their beat!`);
+        saveRoundState(room, meta, 'active', `${caller.display_name} locked their beat!`);
         }
         return;
       }
       throw new Error('Invalid Heartbeat Sync action.');
+    }
+
+    case 'sentence_chain': {
+      round.storyEntries = round.storyEntries ?? [];
+      const targetTurns = round.storyTargetTurns ?? room.total_rounds ?? 14;
+
+      if (action.kind === 'set_story_genre') {
+        if (round.storyEntries.length > 0) {
+          throw new Error('Genre is already locked once Sentence #1 is written.');
+        }
+        if (!STORY_GENRES.includes(action.genre)) {
+          throw new Error('Invalid story genre.');
+        }
+        round.storyGenre = action.genre;
+        saveRoundState(room, meta, 'active', `${caller.display_name} chose ${action.genre} genre`);
+        return;
+      }
+
+      if (action.kind === 'compile_story') {
+        if (round.storyEntries.length === 0) {
+          throw new Error('Write at least one sentence before compiling.');
+        }
+        round.storyCompiled = compileStoryEntries(round.storyEntries);
+        saveRoundState(room, meta, 'active', `${caller.display_name} compiled the full story`);
+        return;
+      }
+
+      if (action.kind === 'trigger_ai_story_turn') {
+        if (meta.config.variant !== 'tactical') {
+          throw new Error('Enable AI Co-Author mode in room settings to generate AI turns.');
+        }
+        if (round.storyEnded) {
+          throw new Error('This story has already reached [THE END].');
+        }
+        const shouldEndNow = Boolean(
+          action.requestEnd || round.storyEntries.length + 1 >= targetTurns
+        );
+        const aiTurn = await generateAiStorySentence({
+          genre: round.storyGenre ?? 'Random',
+          entries: round.storyEntries,
+          targetMaxTurns: targetTurns,
+          requestEnd: shouldEndNow,
+        });
+        const nextNum = round.storyEntries.length + 1;
+        round.storyEntries.push({
+          id: crypto.randomUUID(),
+          turnNumber: nextNum,
+          authorType: 'ai',
+          authorId: 'ai_storyteller',
+          authorName: 'AI Co-Author',
+          sentence: aiTurn.sentence,
+          isEnding: aiTurn.isEnding,
+          createdAt: new Date().toISOString(),
+        });
+        round.storyRuleReminder = null;
+
+        awardPlayer(caller.id, 1, false, false);
+        awardPlayer(opponent.id, 1, false, false);
+
+        const ended = aiTurn.isEnding || round.storyEntries.length >= targetTurns;
+        if (ended) {
+          round.storyEntries[round.storyEntries.length - 1].isEnding = true;
+          round.storyEnded = true;
+          round.storyCompiled = compileStoryEntries(round.storyEntries);
+          awardPlayer(caller.id, 2, false, true);
+          awardPlayer(opponent.id, 2, false, true);
+          round.pointsAwarded = { [caller.id]: 3, [opponent.id]: 3 };
+          round.outcomeTitle = '[THE END] Story Complete!';
+          round.outcomeDetail = `${round.storyEntries.length}-sentence ${round.storyGenre ?? 'Story'} crafted together with AI Co-Author.`;
+          meta.syncStreak += 1;
+          if (meta.syncStreak > meta.maxSyncStreak) meta.maxSyncStreak = meta.syncStreak;
+          meta.history.push({
+            roundNumber: round.storyEntries.length,
+            title: round.outcomeTitle,
+            detail: round.outcomeDetail,
+            aligned: true,
+            points: round.pointsAwarded,
+          });
+          saveRoundState(room, meta, 'completed', '[THE END] Story Complete!', 1);
+          return;
+        }
+
+        const nextPlayer = round.actorPlayerId === caller.id ? opponent : caller;
+        round.actorPlayerId = nextPlayer.id;
+        saveRoundState(
+          room,
+          meta,
+          'active',
+          `AI Co-Author wrote Turn ${nextNum} · ${nextPlayer.display_name}'s turn`
+        );
+        return;
+      }
+
+      if (action.kind === 'submit_story_sentence') {
+        const raw = action.text.trim();
+        if (isCompileStoryCommand(raw)) {
+          if (round.storyEntries.length === 0) {
+            throw new Error('Write at least one sentence before compiling.');
+          }
+          round.storyCompiled = compileStoryEntries(round.storyEntries);
+          saveRoundState(room, meta, 'active', `${caller.display_name} compiled the full story`);
+          return;
+        }
+
+        if (round.storyEnded) {
+          throw new Error('This story has reached [THE END].');
+        }
+        if (caller.id !== round.actorPlayerId) {
+          throw new Error('Wait for your partner to write their sentence.');
+        }
+
+        const parsed = parseStrictOneSentence(raw);
+        const turnNum = round.storyEntries.length + 1;
+        const canEnd =
+          turnNum >= targetTurns ||
+          ((Boolean(action.requestEnd) || userSignalsEnding(raw)) && turnNum >= 4);
+
+        const entry: StoryChainEntry = {
+          id: crypto.randomUUID(),
+          turnNumber: turnNum,
+          authorType: 'player',
+          authorId: caller.id,
+          authorName: caller.display_name,
+          authorAvatar: caller.avatar,
+          sentence: parsed.validSentence,
+          ruleReminder: parsed.ruleReminder,
+          isEnding: canEnd,
+          createdAt: new Date().toISOString(),
+        };
+        round.storyEntries.push(entry);
+        round.storyRuleReminder = parsed.ruleReminder;
+
+        const turnPts = parsed.hadMultipleSentences ? 1 : 2;
+        awardPlayer(caller.id, turnPts, false, false);
+
+        if (canEnd) {
+          round.storyEnded = true;
+          round.storyCompiled = compileStoryEntries(round.storyEntries);
+          awardPlayer(caller.id, 2, true, true);
+          awardPlayer(opponent.id, 2, false, true);
+          round.pointsAwarded = { [caller.id]: turnPts + 2, [opponent.id]: 2 };
+          round.outcomeTitle = '[THE END] Story Complete!';
+          round.outcomeDetail = `${round.storyEntries.length}-sentence ${round.storyGenre ?? 'Story'} completed together!`;
+          meta.syncStreak += 1;
+          if (meta.syncStreak > meta.maxSyncStreak) meta.maxSyncStreak = meta.syncStreak;
+          meta.history.push({
+            roundNumber: round.storyEntries.length,
+            title: round.outcomeTitle,
+            detail: round.outcomeDetail,
+            aligned: true,
+            points: round.pointsAwarded,
+          });
+          saveRoundState(room, meta, 'completed', `[THE END] ${caller.display_name} wrote the final sentence!`, 1);
+          return;
+        }
+
+        round.actorPlayerId = opponent.id;
+        round.roundStartedAtMs = Date.now();
+        meta.history.push({
+          roundNumber: turnNum,
+          title: `Turn ${turnNum} · ${caller.display_name}`,
+          detail: parsed.validSentence,
+          aligned: !parsed.hadMultipleSentences,
+          points: { [caller.id]: turnPts },
+        });
+        saveRoundState(
+          room,
+          meta,
+          'active',
+          `${caller.display_name} added sentence #${turnNum} · ${opponent.display_name}'s turn`
+        );
+        return;
+      }
+
+      throw new Error('Invalid Sentence Chain action.');
     }
   }
 }

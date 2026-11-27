@@ -18,6 +18,7 @@ import { MatchResultsView } from './components/MatchResultsView';
 import { StatsAndHistoryView } from './components/StatsAndHistoryView';
 import { CustomPacksView } from './components/CustomPacksView';
 import { HowToPlayModal } from './components/HowToPlayModal';
+import { SoloStoryChainView } from './components/SoloStoryChainView';
 import { getAvatarImage } from './utils/avatars';
 
 export default function App() {
@@ -403,6 +404,19 @@ export default function App() {
               setScreen('landing');
             }}
           />
+        ) : screen === 'story-chain' ? (
+          <SoloStoryChainView
+            session={session}
+            friendState={friendState}
+            authFetch={authFetch}
+            onSendFriendChat={sendFriendChat}
+            onPlayLiveWithPartner={() => {
+              setPreselectedCoupleGame('sentence_chain');
+              setSearchFilter('');
+              setScreen('couple-games');
+            }}
+            onBack={() => setScreen('couple-games')}
+          />
         ) : screen === 'couple-games' ? (
           <CoupleGamesHubView
             session={session}
@@ -411,6 +425,7 @@ export default function App() {
             onClearInitialGame={() => setPreselectedCoupleGame(null)}
             onJoinCode={() => setScreen('join')}
             onCreateWordBattle={() => setScreen('create')}
+            onOpenSoloStoryChain={() => setScreen('story-chain')}
             onCreateCoupleRoom={async (gameId, totalRounds, profile, config) => {
               await createCoupleGameRoom(gameId, totalRounds, profile, config);
               setScreen('room');
@@ -483,6 +498,7 @@ export default function App() {
             onUpdateCoupleDetails={updateCoupleDetails}
             onUnlinkCouple={unlinkCouple}
             onOpenFriends={() => setScreen('friends')}
+            onOpenSoloStoryChain={() => setScreen('story-chain')}
             onUpdateProfile={updateMyProfile}
             onBack={() => setScreen('landing')}
           />
@@ -504,6 +520,7 @@ export default function App() {
               setSearchFilter('');
               setScreen('couple-games');
             }}
+            onOpenSoloStoryChain={() => setScreen('story-chain')}
             onSearchSubmit={(query) => {
               setSearchFilter(query);
               setPreselectedCoupleGame(null);

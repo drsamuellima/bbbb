@@ -91,6 +91,23 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
               </table>
             </div>
           </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-extrabold text-slate-900">
+              4. Sentence Chain Story Rules (Solo AI &amp; Live 2-Player)
+            </h3>
+            <ul className="space-y-1.5 text-slate-600">
+              <li>
+                <strong className="text-slate-900">One Sentence Per Turn:</strong> Every turn is strictly limited to one single sentence without chatter. Extra sentences trigger a reminder and only sentence #1 counts.
+              </li>
+              <li>
+                <strong className="text-slate-900">Opening &amp; Pacing:</strong> Choose a genre for an AI opening line or submit Sentence #1 yourself. Stories naturally build toward a climax and conclude with <strong>[THE END]</strong> around turns 12–16.
+              </li>
+              <li>
+                <strong className="text-slate-900">Compile Anytime:</strong> Type <strong>READ FULL STORY</strong> or <strong>COMPILE</strong> (or tap Read Full Story) to stitch every valid sentence into one clean paragraph.
+              </li>
+            </ul>
+          </section>
         </div>
 
         <div className="mt-6 flex justify-end border-t border-slate-100 pt-4">

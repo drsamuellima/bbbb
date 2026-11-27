@@ -119,7 +119,7 @@ export function LiveRoomsSection({ rooms, onRefresh, onJoinRoom, compact = false
             <Users className="mx-auto h-7 w-7 text-slate-400" />
             <p className="mt-2 text-sm font-bold text-slate-700">No live rooms open right now.</p>
             <p className="mt-1 text-xs text-slate-500">
-              Start a WORD BATTLE room or any of the 15 relationship games from Find Game to appear here live.
+              Start a WORD BATTLE room or any of the 16 relationship &amp; story games from Find Game to appear here live.
             </p>
           </div>
         ) : (

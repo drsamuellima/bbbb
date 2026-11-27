@@ -1168,7 +1168,7 @@ export function FriendsView({
                               : 'border-slate-200 bg-[#FAFAFB] text-slate-700'
                           }`}
                         >
-                          15 Couple Games
+                          {COUPLE_GAMES_CATALOG.length} Couple Games
                         </button>
                         <button
                           type="button"
@@ -1209,9 +1209,12 @@ export function FriendsView({
                             onChange={(e) => setInviteRounds(Number(e.target.value))}
                             className="min-h-[40px] rounded-xl border border-slate-200 bg-[#FAFAFB] px-2.5 text-xs font-semibold text-slate-900"
                           >
-                            {[3, 5, 6, 8, 10].map((r) => (
+                            {(
+                              COUPLE_GAMES_CATALOG.find((g) => g.id === inviteCoupleGameId)
+                                ?.roundOptions ?? [3, 5, 6, 8, 10]
+                            ).map((r) => (
                               <option key={r} value={r}>
-                                {r} Rounds
+                                {r} {inviteCoupleGameId === 'sentence_chain' ? 'Turns' : 'Rounds'}
                               </option>
                             ))}
                           </select>

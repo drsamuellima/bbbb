@@ -163,6 +163,22 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS story_chain_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    genre TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    turn_count INTEGER NOT NULL DEFAULT 0,
+    max_turns INTEGER NOT NULL DEFAULT 14,
+    entries_json TEXT NOT NULL,
+    last_reminder TEXT,
+    compiled_story TEXT,
+    ending_offer TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+
   CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON game_rooms(room_code);
   CREATE INDEX IF NOT EXISTS idx_game_players_room ON game_players(room_id);
   CREATE INDEX IF NOT EXISTS idx_game_players_user ON game_players(user_id);
@@ -171,6 +187,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_word_bank_cat ON word_bank(category, difficulty);
   CREATE INDEX IF NOT EXISTS idx_couple_rooms_code ON couple_rooms(room_code);
   CREATE INDEX IF NOT EXISTS idx_couple_players_room ON couple_players(room_id);
+  CREATE INDEX IF NOT EXISTS idx_story_chain_user ON story_chain_sessions(user_id, created_at);
 `);
 
 let cachedCuratedWordCount: number | null = null;

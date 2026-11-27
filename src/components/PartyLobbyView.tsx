@@ -92,7 +92,7 @@ export function PartyLobbyView({
               Choose What to Play Together
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Pick WORD BATTLE or any of the 15 relationship games — selections sync live for both of you before launching.
+              Pick WORD BATTLE or any of the {COUPLE_GAMES_CATALOG.length} relationship &amp; story games — selections sync live for both of you before launching.
             </p>
           </div>
           {lobby.updatedByName && (
@@ -163,8 +163,10 @@ export function PartyLobbyView({
           >
             <Heart className="h-6 w-6 shrink-0 text-[#FF4E1A]" />
             <div>
-              <p className="font-display text-base font-extrabold text-slate-900">15 Relationship Games</p>
-              <p className="text-xs text-slate-500">Wavelength, Sketch, Connect 4, Heartbeat Sync &amp; more</p>
+              <p className="font-display text-base font-extrabold text-slate-900">
+                {COUPLE_GAMES_CATALOG.length} Relationship &amp; Story Games
+              </p>
+              <p className="text-xs text-slate-500">Sentence Chain, Wavelength, Sketch, Connect 4, Heartbeat Sync &amp; more</p>
             </div>
           </button>
         </div>
@@ -288,7 +290,9 @@ export function PartyLobbyView({
 
               <div className="flex flex-wrap items-center gap-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-500">Rounds</label>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-500">
+                    {selectedCoupleDef.id === 'sentence_chain' ? 'Turns' : 'Rounds'}
+                  </label>
                   <select
                     value={lobby.coupleTotalRounds}
                     onChange={(e) =>
@@ -298,7 +302,7 @@ export function PartyLobbyView({
                   >
                     {selectedCoupleDef.roundOptions.map((opt) => (
                       <option key={opt} value={opt}>
-                        {opt} rounds
+                        {opt} {selectedCoupleDef.id === 'sentence_chain' ? 'turns' : 'rounds'}
                       </option>
                     ))}
                   </select>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CalendarHeart,
+  Feather,
   Flame,
   Gamepad2,
   Heart,
@@ -29,6 +30,7 @@ interface LandingViewProps {
   authFetch: (url: string, init?: RequestInit) => Promise<Response>;
   onNavigate: (screen: AppScreen) => void;
   onQuickSelectCoupleGame: (gameId: CoupleGameId) => void;
+  onOpenSoloStoryChain: () => void;
   onSearchSubmit: (query: string) => void;
   onOpenFriendChat: (friendUserId: string) => void;
   onOpenHowToPlay: () => void;
@@ -52,6 +54,16 @@ const SPOTLIGHT_CARDS: Array<{
     image: '/src/assets/images/spotlight_word_battle_1795805118902.jpg',
     gradient: 'from-slate-900 via-slate-800 to-[#3B1D14]',
     accentText: 'Flagship 2P Duel',
+  },
+  {
+    kind: 'couple_game',
+    gameId: 'sentence_chain',
+    title: 'Sentence Chain',
+    subtitle: 'Co-write a story one line at a time — Solo AI or 2P',
+    category: 'Storytelling',
+    image: '/src/assets/images/spotlight_sentence_chain_1795819899561.jpg',
+    gradient: 'from-[#2A1F3D] via-[#3A274A] to-[#1D1B30]',
+    accentText: 'New Mode',
   },
   {
     kind: 'couple_game',
@@ -86,11 +98,11 @@ const SPOTLIGHT_CARDS: Array<{
 ];
 
 const TRENDING_IDS: CoupleGameId[] = [
+  'sentence_chain',
   'would_you_rather',
   'sketch_guess',
   'emoji_charades',
   'tic_tac_toe',
-  'how_well_know_me',
   'memory_match',
 ];
 
@@ -109,6 +121,7 @@ export function LandingView({
   authFetch,
   onNavigate,
   onQuickSelectCoupleGame,
+  onOpenSoloStoryChain,
   onSearchSubmit,
   onOpenFriendChat,
   onOpenHowToPlay,
@@ -247,11 +260,11 @@ export function LandingView({
             onClick={() => onNavigate('couple-games')}
             className="flex items-center gap-1 text-xs font-bold text-[#FF4E1A] hover:text-[#E63E0D]"
           >
-            All 16 Games <ArrowRight className="h-3.5 w-3.5" />
+            All {COUPLE_GAMES_CATALOG.length + 1} Games <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
+        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-5">
           {SPOTLIGHT_CARDS.map((card) => {
             const imgBroken = Boolean(brokenImages[card.title]);
             return (
@@ -346,7 +359,9 @@ export function LandingView({
                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-500">{g.mechanicLabel}</p>
                 </div>
                 <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-bold text-[#FF4E1A]">
-                  <span className="font-mono tabular-nums">{g.defaultRounds}R</span>
+                  <span className="font-mono tabular-nums">
+                    {g.defaultRounds}{g.id === 'sentence_chain' ? 'T' : 'R'}
+                  </span>
                   <span>Play →</span>
                 </div>
               </button>
@@ -475,6 +490,13 @@ export function LandingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <button
+              type="button"
+              onClick={onOpenSoloStoryChain}
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FF4E1A]/35 bg-[#FFF3EE] px-3 font-semibold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+            >
+              <Feather className="h-3.5 w-3.5" /> AI Story Chain
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('create')}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Link2, Save, Trophy, UserCircle2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Feather, Link2, Save, Trophy, UserCircle2 } from 'lucide-react';
+import type { SoloStorySession } from '../../shared/coupleGames';
 import type { CoupleRelationshipProfile, CoupleRequestItem, FriendInfo } from '../../shared/social';
 import type { MatchHistoryItem, PlayerCareerStats, PlayerProfile } from '../../shared/types';
 import { readJsonOrThrow } from '../utils/http';
@@ -18,6 +19,7 @@ interface StatsAndHistoryViewProps {
   onUpdateCoupleDetails: (patch: { metDate?: string; coupleName?: string }) => Promise<unknown>;
   onUnlinkCouple: () => Promise<void>;
   onOpenFriends: () => void;
+  onOpenSoloStoryChain?: () => void;
   onUpdateProfile: (updates: Partial<PlayerProfile>) => Promise<PlayerProfile>;
   onBack: () => void;
 }
@@ -34,12 +36,14 @@ export function StatsAndHistoryView({
   onUpdateCoupleDetails,
   onUnlinkCouple,
   onOpenFriends,
+  onOpenSoloStoryChain,
   onUpdateProfile,
   onBack,
 }: StatsAndHistoryViewProps) {
   const [stats, setStats] = useState<PlayerCareerStats | null>(null);
   const [history, setHistory] = useState<MatchHistoryItem[]>([]);
   const [recentGlobal, setRecentGlobal] = useState<MatchHistoryItem[]>([]);
+  const [stories, setStories] = useState<SoloStorySession[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [displayName, setDisplayName] = useState('');
@@ -55,12 +59,19 @@ export function StatsAndHistoryView({
     let active = true;
     async function load() {
       try {
-        const res = await authFetch('/api/stats');
+        const [res, storyRes] = await Promise.all([
+          authFetch('/api/stats'),
+          authFetch('/api/story-chain').catch(() => null),
+        ]);
         const data = await readJsonOrThrow<{
           stats: PlayerCareerStats;
           history?: MatchHistoryItem[];
           recentGlobal?: MatchHistoryItem[];
         }>(res, 'Failed to load stats');
+        if (storyRes && storyRes.ok) {
+          const storyData = await readJsonOrThrow<{ sessions?: SoloStorySession[] }>(storyRes);
+          if (active) setStories(storyData.sessions ?? []);
+        }
         if (active) {
           setStats(data.stats);
           setHistory(data.history ?? []);
@@ -320,6 +331,56 @@ export function StatsAndHistoryView({
                   ))}
                 </ul>
               </div>
+            )}
+          </section>
+
+          <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Feather className="h-4 w-4 text-[#FF4E1A]" />
+                <h2 className="font-display text-lg font-extrabold text-slate-900">
+                  Sentence Chain Stories
+                </h2>
+              </div>
+              {onOpenSoloStoryChain && (
+                <button
+                  type="button"
+                  onClick={onOpenSoloStoryChain}
+                  className="min-h-[34px] rounded-xl bg-[#FFF3EE] px-3 text-xs font-bold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+                >
+                  Open Story Studio
+                </button>
+              )}
+            </div>
+            {stories.length === 0 ? (
+              <p className="mt-3 text-sm text-slate-500">
+                No solo Sentence Chain stories yet. Start one with AI or write a live story with your partner.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-slate-100">
+                {stories.slice(0, 6).map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-slate-900">{s.title}</p>
+                      <p className="text-slate-500">
+                        {s.genre} · {s.turnCount}/{s.maxTurns} sentences ·{' '}
+                        <span className={s.status === 'completed' ? 'font-bold text-emerald-600' : ''}>
+                          {s.status === 'completed' ? '[THE END]' : 'Active'}
+                        </span>
+                      </p>
+                    </div>
+                    {onOpenSoloStoryChain && (
+                      <button
+                        type="button"
+                        onClick={onOpenSoloStoryChain}
+                        className="shrink-0 font-bold text-[#FF4E1A] hover:underline"
+                      >
+                        Open →
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
         </div>

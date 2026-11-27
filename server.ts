@@ -245,7 +245,7 @@ wss.on('connection', (ws) => {
               startCoupleMatch(code, userId);
               break;
             case 'couple_action':
-              handleCoupleGameAction(code, userId, msg.action);
+              await handleCoupleGameAction(code, userId, msg.action);
               break;
             case 'couple_reaction':
               sendCoupleReaction(code, userId, msg.emoji);

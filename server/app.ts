@@ -85,6 +85,14 @@ import {
   updatePartyLobbySelection,
   upsertPresence,
 } from './socialEngine.ts';
+import {
+  createSoloStorySession,
+  deleteSoloStorySession,
+  getSoloStorySession,
+  isStoryAiConfigured,
+  listSoloStorySessions,
+  submitSoloStoryTurn,
+} from './storyChainEngine.ts';
 import { COUPLE_GAMES_CATALOG } from '../shared/coupleGames.ts';
 import type { ClientWsMessage, PlayerProfile, PublicRoomState } from '../shared/types.ts';
 
@@ -664,7 +672,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
             startCoupleMatch(code, profile.userId);
             break;
           case 'couple_action':
-            handleCoupleGameAction(code, profile.userId, msg.action);
+            await handleCoupleGameAction(code, profile.userId, msg.action);
             break;
           case 'couple_reaction':
             sendCoupleReaction(code, profile.userId, msg.emoji);
@@ -1062,6 +1070,78 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         callbacks.onCoupleRoomUpdated?.(launched.coupleRoom.roomCode);
       }
       res.json(launched);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Solo AI Sentence Chain Story Routes ---
+
+  app.get('/api/story-chain', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const sessions = listSoloStorySessions(profile.userId);
+      res.json({
+        aiConfigured: isStoryAiConfigured(),
+        sessions,
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/story-chain', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const session = await createSoloStorySession(profile, {
+        genre: req.body?.genre,
+        maxTurns: typeof req.body?.maxTurns === 'number' ? req.body.maxTurns : undefined,
+        openingInput: typeof req.body?.openingInput === 'string' ? req.body.openingInput : undefined,
+      });
+      res.json({ session });
+    } catch (err) {
+      const msg = (err as Error).message;
+      const status = msg.includes('GEMINI_API_KEY') ? 503 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.get('/api/story-chain/:sessionId', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const session = getSoloStorySession(profile.userId, String(req.params.sessionId ?? ''));
+      if (!session) return res.status(404).json({ error: 'Story session not found' });
+      res.json({ session });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/story-chain/:sessionId/turn', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const input = String(req.body?.input ?? '');
+      const result = await submitSoloStoryTurn(profile, String(req.params.sessionId ?? ''), input, {
+        requestEnd: Boolean(req.body?.requestEnd),
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = (err as Error).message;
+      const status = msg.includes('GEMINI_API_KEY') ? 503 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/story-chain/:sessionId', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      deleteSoloStorySession(profile.userId, String(req.params.sessionId ?? ''));
+      res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
