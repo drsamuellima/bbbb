@@ -1,0 +1,6 @@
+{
+  "name": "WORD BATTLE",
+  "description": "Real-time two-player competitive word-guessing game with progressive hints, verified trivia questions, and live turn-based multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
