@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, LogOut, Play, Share2 } from 'lucide-react';
 import type { PublicRoomState } from '../../shared/types';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -13,12 +13,26 @@ interface WaitingRoomViewProps {
 export function WaitingRoomView({ room, currentUserId, onStartMatch, onLeave }: WaitingRoomViewProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   const isHost = room.hostUserId === currentUserId;
   const inviteUrl = `${window.location.origin}/?join=${room.roomCode}`;
   const player1 = room.players.find((p) => p.seat === 1) ?? room.players[0];
   const player2 = room.players.find((p) => p.seat === 2);
-  const canStart = isHost && room.players.length >= 2;
+  const canStart = isHost && room.players.length >= 2 && !starting;
+
+  useEffect(() => {
+    if (room.status !== 'waiting') {
+      setStarting(false);
+    }
+  }, [room.status]);
+
+  function handleStartClick() {
+    if (!canStart) return;
+    setStarting(true);
+    onStartMatch();
+    window.setTimeout(() => setStarting(false), 3500);
+  }
 
   async function copyText(text: string, type: 'code' | 'link') {
     try {
@@ -136,11 +150,11 @@ export function WaitingRoomView({ room, currentUserId, onStartMatch, onLeave }: 
             <button
               type="button"
               disabled={!canStart}
-              onClick={onStartMatch}
+              onClick={handleStartClick}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-8 py-3 text-base font-semibold text-white transition-transform hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
             >
               <Play className="h-4 w-4 fill-current" />
-              {player2 ? 'Start Match' : 'Waiting for Player 2...'}
+              {starting ? 'Starting Match...' : player2 ? 'Start Match' : 'Waiting for Player 2...'}
             </button>
           ) : (
             <p className="text-sm font-medium text-blue-300">

@@ -170,7 +170,7 @@ export function getOrCreateProfile(sessionToken?: string | null): PlayerProfile 
 
   const reuseValidToken = /^[a-zA-Z0-9_-]{24,128}$/.test(cleanToken);
   const newToken = reuseValidToken ? cleanToken : crypto.randomBytes(32).toString('hex');
-  const id = reuseValidToken ? deterministicIdFromToken(newToken) : crypto.randomUUID();
+  const id = deterministicIdFromToken(newToken);
   const now = new Date().toISOString();
   const defaultName = `Player ${id.slice(0, 4).toUpperCase()}`;
 
@@ -1049,6 +1049,10 @@ export function startMatch(roomCode: string, userId: string): PublicRoomState {
   if (!room) throw new Error('Room not found.');
   if (room.host_user_id !== userId) throw new Error('Only the room host can start the match.');
   if (room.status !== 'waiting') throw new Error('Match has already started.');
+  const players = db
+    .prepare('SELECT id FROM game_players WHERE room_id = ?')
+    .all(room.id) as Array<{ id: string }>;
+  if (players.length < 2) throw new Error('Wait for Player 2 to join first.');
   return startNewRound(room, 1);
 }
 

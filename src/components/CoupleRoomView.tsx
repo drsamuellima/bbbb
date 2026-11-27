@@ -81,6 +81,7 @@ export function CoupleRoomView({
   const [switchOpen, setSwitchOpen] = useState(false);
   const [dialPreview, setDialPreview] = useState(50);
   const [timerLeft, setTimerLeft] = useState<number | null>(null);
+  const [launching, setLaunching] = useState(false);
   const [visibleReaction, setVisibleReaction] = useState<PublicCoupleRoomState['lastReaction']>(null);
 
   const arenaRef = useRef<ThreeArenaHandle | null>(null);
@@ -324,12 +325,17 @@ export function CoupleRoomView({
             {isHost ? (
               <button
                 type="button"
-                disabled={!p2}
-                onClick={onStart}
+                disabled={!p2 || launching}
+                onClick={() => {
+                  if (!p2 || launching) return;
+                  setLaunching(true);
+                  onStart();
+                  window.setTimeout(() => setLaunching(false), 3500);
+                }}
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-8 py-3 text-base font-semibold text-white transition-transform hover:brightness-110 active:scale-[0.98] disabled:opacity-40 sm:w-auto"
               >
                 <Play className="h-4 w-4 fill-current" />
-                {p2 ? 'Launch 3D Arena' : 'Waiting for Partner...'}
+                {launching ? 'Launching 3D Arena...' : p2 ? 'Launch 3D Arena' : 'Waiting for Partner...'}
               </button>
             ) : (
               <p className="text-sm font-medium text-blue-300">
