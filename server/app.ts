@@ -1,5 +1,15 @@
 import express, { type Request, type Response } from 'express';
 import { ensureCuratedWordBankSeeded } from './db.ts';
+import {
+  getRemoteStoreKind,
+  hasRemoteStore,
+  pullCoupleRoom,
+  pullCustomPacks,
+  pullWordBattleRoom,
+  pushCoupleRoom,
+  pushCustomPack,
+  pushWordBattleRoom,
+} from './remoteStore.ts';
 import { CURATED_CATEGORIES } from './wordBank.ts';
 import {
   answerMcq,
@@ -50,6 +60,9 @@ export interface AppSyncCallbacks {
   onRoomUpdated?: (roomCode: string, room: PublicRoomState, previousPlayerId?: string | null) => void;
   onCoupleRoomUpdated?: (roomCode: string) => void;
 }
+
+const SERVERLESS_MISSING_STORE_MSG =
+  "Room code not found on this serverless instance. Vercel's temporary /tmp storage is isolated per container—connect Upstash Redis (Vercel KV) in Vercel Storage or set VITE_API_URL to a persistent server to play across devices.";
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -122,7 +135,6 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
-  // Support optional cross-origin frontend (e.g., Vercel frontend -> Cloud Run backend via VITE_API_URL)
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     const allowedOrigin = process.env.CORS_ORIGIN;
@@ -151,6 +163,8 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       geminiEnabled: Boolean(process.env.GEMINI_API_KEY),
       supabaseConfigured: Boolean(process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY),
       runtime: isServerless ? 'serverless' : 'node',
+      sharedStoreConfigured: hasRemoteStore(),
+      sharedStoreKind: getRemoteStoreKind(),
     });
   });
 
@@ -187,7 +201,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.post('/api/rooms', (req, res) => {
+  app.post('/api/rooms', async (req, res) => {
     try {
       ensureCuratedWordBankSeeded();
       let profile = resolveCallerProfile(req, res, true);
@@ -197,7 +211,12 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         profile = updateProfile(profile.userId, req.body.profile);
       }
 
+      if (typeof req.body?.settings?.category === 'string' && req.body.settings.category.startsWith('pack:')) {
+        await pullCustomPacks();
+      }
+
       const room = createRoom(profile, req.body?.settings ?? {});
+      await pushWordBattleRoom(room.roomCode);
       res.status(201).json({ room });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -217,7 +236,23 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         profile = updateProfile(profile.userId, req.body.profile);
       }
 
-      const room = await withRoomLock(roomCode, () => joinRoom(profile!, roomCode));
+      const room = await withRoomLock(roomCode, async () => {
+        await pullWordBattleRoom(roomCode);
+        try {
+          const joined = joinRoom(profile!, roomCode);
+          await pushWordBattleRoom(joined.roomCode);
+          return joined;
+        } catch (err) {
+          if (
+            isServerless &&
+            !hasRemoteStore() &&
+            (err as Error).message.includes('Room code not found')
+          ) {
+            throw new Error(SERVERLESS_MISSING_STORE_MSG);
+          }
+          throw err;
+        }
+      });
       callbacks.onRoomUpdated?.(room.roomCode, room);
       res.json({ room });
     } catch (err) {
@@ -225,27 +260,41 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.get('/api/rooms/:roomCode', (req, res) => {
+  app.get('/api/rooms/:roomCode', async (req, res) => {
     try {
       const profile = resolveCallerProfile(req, res, false);
       if (!profile) return res.status(401).json({ error: 'Session required' });
 
       const code = req.params.roomCode.trim().toUpperCase();
+      await pullWordBattleRoom(code);
+
       const expired = sweepExpiredTurns();
+      let expiredCurrent = false;
       for (const expRoom of expired) {
         callbacks.onRoomUpdated?.(expRoom.roomCode, expRoom, null);
+        if (expRoom.roomCode === code) expiredCurrent = true;
       }
 
       let room = getPublicRoomState(code);
-      if (!room) return res.status(404).json({ error: 'Room not found' });
+      if (!room) {
+        return res.status(404).json({
+          error: isServerless && !hasRemoteStore() ? SERVERLESS_MISSING_STORE_MSG : 'Room not found',
+        });
+      }
 
+      let needsPush = expiredCurrent;
       const me = room.players.find((p) => p.userId === profile.userId);
       if (me && !me.connected) {
         const updated = setPlayerConnection(code, profile.userId, true);
         if (updated) {
           room = updated;
+          needsPush = true;
           callbacks.onRoomUpdated?.(code, updated);
         }
+      }
+
+      if (needsPush) {
+        await pushWordBattleRoom(code);
       }
 
       res.json({ room });
@@ -267,6 +316,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       }
 
       const result = await withRoomLock(code, async () => {
+        await pullWordBattleRoom(code);
         const before = getPublicRoomState(code);
         const prevTurnPlayer = before?.currentPlayerId ?? null;
         let after = before;
@@ -310,6 +360,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         }
 
         if (after) {
+          await pushWordBattleRoom(code);
           callbacks.onRoomUpdated?.(code, after, prevTurnPlayer);
         }
         return after;
@@ -322,16 +373,17 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.get('/api/packs', (_req, res) => {
+  app.get('/api/packs', async (_req, res) => {
     try {
       ensureCuratedWordBankSeeded();
+      await pullCustomPacks();
       res.json({ packs: listCustomPacks(), categories: CURATED_CATEGORIES });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
   });
 
-  app.post('/api/packs', (req, res) => {
+  app.post('/api/packs', async (req, res) => {
     try {
       const profile = resolveCallerProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
@@ -341,6 +393,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         String(req.body?.description ?? ''),
         Array.isArray(req.body?.words) ? req.body.words : []
       );
+      await pushCustomPack(pack.id);
       res.status(201).json({ pack });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -375,7 +428,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.post('/api/couple-rooms', (req, res) => {
+  app.post('/api/couple-rooms', async (req, res) => {
     try {
       ensureCuratedWordBankSeeded();
       let profile = resolveCallerProfile(req, res, true);
@@ -387,6 +440,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       const totalRounds = typeof req.body?.totalRounds === 'number' ? req.body.totalRounds : undefined;
       const config = req.body?.config && typeof req.body.config === 'object' ? req.body.config : undefined;
       const coupleRoom = createCoupleRoom(profile, gameId, totalRounds, config);
+      await pushCoupleRoom(coupleRoom.roomCode);
       res.status(201).json({ coupleRoom });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -403,7 +457,12 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       if (req.body?.profile) {
         profile = updateProfile(profile.userId, req.body.profile);
       }
-      const coupleRoom = await withCoupleLock(roomCode, () => joinCoupleRoom(profile!, roomCode));
+      const coupleRoom = await withCoupleLock(roomCode, async () => {
+        await pullCoupleRoom(roomCode);
+        const joined = joinCoupleRoom(profile!, roomCode);
+        await pushCoupleRoom(joined.roomCode);
+        return joined;
+      });
       callbacks.onCoupleRoomUpdated?.(coupleRoom.roomCode);
       res.json({ coupleRoom });
     } catch (err) {
@@ -421,13 +480,40 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       if (req.body?.profile) {
         profile = updateProfile(profile.userId, req.body.profile);
       }
+
+      if (!isCoupleRoomCode(roomCode)) {
+        await pullCoupleRoom(roomCode);
+      }
+
       if (isCoupleRoomCode(roomCode)) {
-        const coupleRoom = await withCoupleLock(roomCode, () => joinCoupleRoom(profile!, roomCode));
+        const coupleRoom = await withCoupleLock(roomCode, async () => {
+          await pullCoupleRoom(roomCode);
+          const joined = joinCoupleRoom(profile!, roomCode);
+          await pushCoupleRoom(joined.roomCode);
+          return joined;
+        });
         callbacks.onCoupleRoomUpdated?.(coupleRoom.roomCode);
         res.json({ kind: 'couple_game', coupleRoom });
         return;
       }
-      const room = await withRoomLock(roomCode, () => joinRoom(profile!, roomCode));
+
+      const room = await withRoomLock(roomCode, async () => {
+        await pullWordBattleRoom(roomCode);
+        try {
+          const joined = joinRoom(profile!, roomCode);
+          await pushWordBattleRoom(joined.roomCode);
+          return joined;
+        } catch (err) {
+          if (
+            isServerless &&
+            !hasRemoteStore() &&
+            (err as Error).message.includes('Room code not found')
+          ) {
+            throw new Error(SERVERLESS_MISSING_STORE_MSG);
+          }
+          throw err;
+        }
+      });
       callbacks.onRoomUpdated?.(room.roomCode, room);
       res.json({ kind: 'word_battle', room });
     } catch (err) {
@@ -435,20 +521,27 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.get('/api/couple-rooms/:roomCode', (req, res) => {
+  app.get('/api/couple-rooms/:roomCode', async (req, res) => {
     try {
       const profile = resolveCallerProfile(req, res, false);
       if (!profile) return res.status(401).json({ error: 'Session required' });
 
       const code = req.params.roomCode.trim().toUpperCase();
+      await pullCoupleRoom(code);
+
       let coupleRoom = getPublicCoupleRoomState(code, profile.userId);
-      if (!coupleRoom) return res.status(404).json({ error: 'Room not found' });
+      if (!coupleRoom) {
+        return res.status(404).json({
+          error: isServerless && !hasRemoteStore() ? SERVERLESS_MISSING_STORE_MSG : 'Room not found',
+        });
+      }
 
       const me = coupleRoom.players.find((p) => p.userId === profile.userId);
       if (me && !me.connected) {
         const changed = setCouplePlayerConnection(code, profile.userId, true);
         if (changed) {
           coupleRoom = getPublicCoupleRoomState(code, profile.userId) ?? coupleRoom;
+          await pushCoupleRoom(code);
           callbacks.onCoupleRoomUpdated?.(code);
         }
       }
@@ -472,6 +565,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       }
 
       const coupleRoom = await withCoupleLock(code, async () => {
+        await pullCoupleRoom(code);
         switch (msg.type) {
           case 'couple_update_config':
             updateCoupleConfig(code, profile.userId, msg.config, msg.totalRounds);
@@ -500,6 +594,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
           default:
             throw new Error('Unsupported couple game action.');
         }
+        await pushCoupleRoom(code);
         callbacks.onCoupleRoomUpdated?.(code);
         return getPublicCoupleRoomState(code, profile.userId);
       });
