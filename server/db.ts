@@ -157,6 +157,12 @@ db.exec(`
     UNIQUE(room_id, seat)
   );
 
+  CREATE TABLE IF NOT EXISTS kv_store (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_game_rooms_code ON game_rooms(room_code);
   CREATE INDEX IF NOT EXISTS idx_game_players_room ON game_players(room_id);
   CREATE INDEX IF NOT EXISTS idx_game_players_user ON game_players(user_id);

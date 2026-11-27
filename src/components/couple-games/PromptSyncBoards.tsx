@@ -29,14 +29,14 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     const mySavedNote = round.myNote;
 
     return (
-      <div className="mt-4 space-y-2.5 border-t border-slate-800/80 pt-3">
+      <div className="mt-4 space-y-2.5 border-t border-slate-200 pt-3">
         {Object.keys(revealedNotes).length > 0 && (
           <div className="grid gap-2 sm:grid-cols-2">
             {players.map((p) =>
               revealedNotes[p.id] ? (
-                <div key={p.id} className="rounded-lg border border-slate-800 bg-[#0A1022] px-3 py-2 text-xs">
-                  <span className="font-semibold text-violet-300">{p.displayName}: </span>
-                  <span className="text-slate-200">{revealedNotes[p.id]}</span>
+                <div key={p.id} className="rounded-xl border border-slate-200 bg-[#FAFAFB] px-3 py-2 text-xs">
+                  <span className="font-bold text-[#FF4E1A]">{p.displayName}: </span>
+                  <span className="text-slate-700">{revealedNotes[p.id]}</span>
                 </div>
               ) : null
             )}
@@ -58,12 +58,12 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
               maxLength={120}
               onChange={(e) => setNoteInput(e.target.value)}
               placeholder="Share a quick reaction note with your partner..."
-              className="min-h-[40px] flex-1 rounded-xl border border-slate-700/80 bg-[#0A1022] px-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+              className="min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-[#FAFAFB] px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={!noteInput.trim()}
-              className="min-h-[40px] rounded-xl border border-slate-700 bg-[#101831] px-3.5 text-xs font-semibold text-slate-200 hover:border-violet-400 disabled:opacity-40"
+              className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:border-[#FF4E1A] hover:text-[#FF4E1A] disabled:opacity-40"
             >
               Send Note
             </button>
@@ -83,7 +83,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-violet-300">
+          <p className="text-xs font-semibold text-[#FF4E1A]">
             {gameId === 'would_you_rather' ? 'Secret Dilemma' : 'Rapid Chemistry Check'}
             {round.categoryTag ? ` · ${round.categoryTag.toUpperCase()}` : ''}
           </p>
@@ -93,8 +93,8 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
               onClick={() => onAction({ kind: 'toggle_wager' })}
               className={`flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition-colors ${
                 round.myWager
-                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                  : 'border-slate-700 bg-[#0A1022] text-slate-300 hover:border-amber-400/60'
+                  ? 'border-amber-400 bg-amber-50 text-amber-800'
+                  : 'border-slate-200 bg-[#FAFAFB] text-slate-700 hover:border-amber-400'
               }`}
             >
               <Zap className="h-3.5 w-3.5" />
@@ -103,7 +103,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           )}
         </div>
 
-        <h2 className="font-display text-lg font-bold text-white sm:text-xl">{round.prompt}</h2>
+        <h2 className="font-display text-lg font-bold text-slate-900 sm:text-xl">{round.prompt}</h2>
 
         <div className="grid gap-3 sm:grid-cols-2">
           {(['A', 'B'] as const).map((opt) => {
@@ -118,26 +118,26 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 type="button"
                 disabled={Boolean(myPick) || isRoundOver}
                 onClick={() => onAction({ kind: 'pick_choice', value: opt })}
-                className={`flex min-h-[88px] flex-col justify-between rounded-xl border p-4 text-left transition-all ${
+                className={`flex min-h-[92px] flex-col justify-between rounded-2xl border-2 p-4 text-left transition-all ${
                   selectedByMe
-                    ? 'border-violet-400 bg-violet-600/20 text-white'
-                    : 'border-slate-800 bg-[#0A1022] text-slate-200 hover:border-slate-600 disabled:hover:border-slate-800'
+                    ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900'
+                    : 'border-slate-200 bg-[#FAFAFB] text-slate-800 hover:border-[#FF4E1A]/60 disabled:hover:border-slate-200'
                 }`}
               >
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                   <span>Option {opt}</span>
-                  {selectedByMe && !isRoundOver && <Lock className="h-3.5 w-3.5 text-violet-300" />}
+                  {selectedByMe && !isRoundOver && <Lock className="h-3.5 w-3.5 text-[#FF4E1A]" />}
                 </div>
-                <p className="my-1.5 font-display text-base font-semibold text-white">{label}</p>
-                <div className="text-xs text-slate-400">
+                <p className="my-1.5 font-display text-base font-bold text-slate-900">{label}</p>
+                <div className="text-xs text-slate-500">
                   {revealed ? (
-                    <span>
+                    <span className="font-semibold text-slate-700">
                       {[p1Picked ? p1.displayName : null, p2Picked ? p2.displayName : null]
                         .filter(Boolean)
                         .join(' & ') || 'Neither picked'}
                     </span>
                   ) : selectedByMe ? (
-                    <span className="text-violet-300">Locked {round.myWager ? '(x2 Wager)' : ''}</span>
+                    <span className="font-semibold text-[#FF4E1A]">Locked {round.myWager ? '(x2 Wager)' : ''}</span>
                   ) : (
                     <span>Tap to lock in secret</span>
                   )}
@@ -148,7 +148,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
         </div>
 
         {!isRoundOver && (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs font-medium text-slate-500">
             {myPick
               ? round.partnerLocked
                 ? 'Revealing choices...'
@@ -172,15 +172,15 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-blue-300">Secret Partner Vote</p>
+          <p className="text-xs font-semibold text-[#FF4E1A]">Secret Partner Vote</p>
           {!myPick && !isRoundOver && (
             <button
               type="button"
               onClick={() => onAction({ kind: 'toggle_wager' })}
               className={`flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition-colors ${
                 round.myWager
-                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                  : 'border-slate-700 bg-[#0A1022] text-slate-300 hover:border-amber-400/60'
+                  ? 'border-amber-400 bg-amber-50 text-amber-800'
+                  : 'border-slate-200 bg-[#FAFAFB] text-slate-700 hover:border-amber-400'
               }`}
             >
               <Zap className="h-3.5 w-3.5" />
@@ -189,7 +189,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           )}
         </div>
 
-        <h2 className="font-display text-lg font-bold text-white sm:text-xl">{round.prompt}</h2>
+        <h2 className="font-display text-lg font-bold text-slate-900 sm:text-xl">{round.prompt}</h2>
 
         <div className="grid gap-3 sm:grid-cols-2">
           {players.map((p) => {
@@ -204,17 +204,17 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 type="button"
                 disabled={Boolean(myPick) || isRoundOver}
                 onClick={() => onAction({ kind: 'pick_choice', value: p.id })}
-                className={`flex min-h-[88px] flex-col justify-between rounded-xl border p-4 text-left transition-all ${
+                className={`flex min-h-[88px] flex-col justify-between rounded-2xl border-2 p-4 text-left transition-all ${
                   selectedByMe
-                    ? 'border-blue-400 bg-blue-600/20 text-white'
-                    : 'border-slate-800 bg-[#0A1022] text-slate-200 hover:border-slate-600'
+                    ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900'
+                    : 'border-slate-200 bg-[#FAFAFB] text-slate-800 hover:border-[#FF4E1A]/60'
                 }`}
               >
                 <div>
-                  <p className="font-display text-lg font-bold text-white">{p.displayName}</p>
-                  <p className="text-xs text-slate-400">{p.locationLabel}</p>
+                  <p className="font-display text-lg font-bold text-slate-900">{p.displayName}</p>
+                  <p className="text-xs text-slate-500">{p.locationLabel}</p>
                 </div>
-                <p className="mt-2 text-xs text-slate-400">
+                <p className="mt-2 text-xs font-medium text-slate-500">
                   {revealed
                     ? voters.length > 0
                       ? `Voted by: ${voters.join(' & ')}`
@@ -248,7 +248,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-violet-300">
+          <p className="text-xs font-semibold text-[#FF4E1A]">
             Spotlight: {subjectName} · {isSubject ? 'Lock your true answer' : `Predict ${subjectName}'s pick`}
           </p>
           {!isRoundOver && !isSubject && round.stage === 'guesser_picking' && (
@@ -257,7 +257,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 <button
                   type="button"
                   onClick={() => onAction({ kind: 'use_fifty_fifty' })}
-                  className="flex min-h-[36px] items-center gap-1 rounded-xl border border-blue-500/50 bg-blue-600/15 px-3 py-1 text-xs font-semibold text-blue-200 hover:bg-blue-600/25"
+                  className="flex min-h-[36px] items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
                 >
                   <Sparkles className="h-3.5 w-3.5" /> 50/50 Lifeline
                 </button>
@@ -267,8 +267,8 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 onClick={() => onAction({ kind: 'toggle_wager' })}
                 className={`flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1 text-xs font-semibold ${
                   round.myWager
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                    : 'border-slate-700 bg-[#0A1022] text-slate-300'
+                    ? 'border-amber-400 bg-amber-50 text-amber-800'
+                    : 'border-slate-200 bg-[#FAFAFB] text-slate-700'
                 }`}
               >
                 <Zap className="h-3.5 w-3.5" /> x2 Bet
@@ -277,7 +277,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           )}
         </div>
 
-        <h2 className="font-display text-lg font-bold text-white sm:text-xl">{round.prompt}</h2>
+        <h2 className="font-display text-lg font-bold text-slate-900 sm:text-xl">{round.prompt}</h2>
 
         <div className="grid gap-2.5 sm:grid-cols-2">
           {(round.options ?? []).map((opt, idx) => {
@@ -293,25 +293,25 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 type="button"
                 disabled={!canPick || isEliminated}
                 onClick={() => onAction({ kind: 'pick_choice', value: idx })}
-                className={`flex min-h-[54px] items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left text-sm font-medium transition-all ${
+                className={`flex min-h-[54px] items-center justify-between gap-3 rounded-2xl border-2 px-4 py-2.5 text-left text-sm font-semibold transition-all ${
                   isEliminated
-                    ? 'border-slate-900 bg-[#070B19] text-slate-600 line-through opacity-45'
+                    ? 'border-slate-100 bg-slate-50 text-slate-400 line-through opacity-50'
                     : isTrueAnswer
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-100'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
                       : pickedByMe
-                        ? 'border-violet-400 bg-violet-600/20 text-white'
-                        : 'border-slate-800 bg-[#0A1022] text-slate-200 hover:border-slate-600 disabled:opacity-75'
+                        ? 'border-[#FF4E1A] bg-[#FFF3EE] text-[#FF4E1A]'
+                        : 'border-slate-200 bg-[#FAFAFB] text-slate-800 hover:border-[#FF4E1A]/60 disabled:opacity-75'
                 }`}
               >
                 <span>{opt}</span>
-                {isTrueAnswer && <Check className="h-4 w-4 shrink-0 text-emerald-400" />}
+                {isTrueAnswer && <Check className="h-4 w-4 shrink-0 text-emerald-600" />}
               </button>
             );
           })}
         </div>
 
         {!isRoundOver && (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs font-medium text-slate-500">
             {round.stage === 'subject_picking'
               ? isSubject
                 ? 'Choose your real preference in secret.'
@@ -335,11 +335,11 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     if (round.stage === 'writing') {
       if (!isWriter) {
         return (
-          <div className="py-4 text-center">
-            <p className="font-display text-lg font-semibold text-white">
+          <div className="py-5 text-center">
+            <p className="font-display text-lg font-bold text-slate-900">
               {writerName} is crafting a statement...
             </p>
-            <p className="mt-1 text-xs text-slate-400">Get ready to interrogate & decide Truth or Bluff.</p>
+            <p className="mt-1 text-xs text-slate-500">Get ready to interrogate &amp; decide Truth or Bluff.</p>
           </div>
         );
       }
@@ -352,23 +352,23 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           }}
           className="space-y-3"
         >
-          <p className="text-xs font-medium text-violet-300">Write a short Truth or Bluff</p>
+          <p className="text-xs font-semibold text-[#FF4E1A]">Write a short Truth or Bluff</p>
           <textarea
             value={statement}
             onChange={(e) => setStatement(e.target.value)}
             rows={2}
             maxLength={180}
             placeholder="e.g., I once accidentally boarded the wrong train and ended up in another city..."
-            className="w-full rounded-xl border border-slate-700/80 bg-[#0A1022] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+            className="w-full rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
           />
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => setIsTruthChoice(true)}
-              className={`min-h-[42px] rounded-xl border text-xs font-semibold ${
+              className={`min-h-[44px] rounded-2xl border-2 text-xs font-bold ${
                 isTruthChoice
-                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-100'
-                  : 'border-slate-800 bg-[#0A1022] text-slate-300'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 bg-[#FAFAFB] text-slate-600'
               }`}
             >
               This is a Truth
@@ -376,10 +376,10 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
             <button
               type="button"
               onClick={() => setIsTruthChoice(false)}
-              className={`min-h-[42px] rounded-xl border text-xs font-semibold ${
+              className={`min-h-[44px] rounded-2xl border-2 text-xs font-bold ${
                 !isTruthChoice
-                  ? 'border-amber-500 bg-amber-500/20 text-amber-100'
-                  : 'border-slate-800 bg-[#0A1022] text-slate-300'
+                  ? 'border-amber-500 bg-amber-50 text-amber-800'
+                  : 'border-slate-200 bg-[#FAFAFB] text-slate-600'
               }`}
             >
               This is a Bluff
@@ -388,7 +388,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           <button
             type="submit"
             disabled={statement.trim().length < 4}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#FF4E1A] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E63E0D] disabled:opacity-50"
           >
             <Send className="h-4 w-4" /> Send to {partner?.displayName ?? 'Partner'}
           </button>
@@ -398,17 +398,16 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
 
     return (
       <div className="space-y-4">
-        <p className="text-xs font-medium text-blue-300">{writerName} says:</p>
-        <blockquote className="rounded-xl border border-slate-800 bg-[#0A1022] p-4 font-display text-lg font-semibold text-white">
+        <p className="text-xs font-semibold text-[#FF4E1A]">{writerName} says:</p>
+        <blockquote className="rounded-2xl border border-slate-200 bg-[#FAFAFB] p-4 font-display text-lg font-bold text-slate-900">
           &ldquo;{round.statement}&rdquo;
         </blockquote>
 
-        {/* Interrogation Follow-Up Clue */}
         {round.interrogationQuestion && (
-          <div className="rounded-xl border border-slate-800 bg-[#0A1022] p-3 text-xs">
-            <p className="text-blue-300 font-semibold">Interrogation Q: &ldquo;{round.interrogationQuestion}&rdquo;</p>
+          <div className="rounded-2xl border border-slate-200 bg-[#FAFAFB] p-3.5 text-xs">
+            <p className="font-semibold text-blue-700">Interrogation Q: &ldquo;{round.interrogationQuestion}&rdquo;</p>
             {round.interrogationAnswer ? (
-              <p className="mt-1 text-slate-200">Reply: &ldquo;{round.interrogationAnswer}&rdquo;</p>
+              <p className="mt-1 text-slate-700">Reply: &ldquo;{round.interrogationAnswer}&rdquo;</p>
             ) : isWriter && !isRoundOver ? (
               <form
                 onSubmit={(e) => {
@@ -423,18 +422,18 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                   value={replyInput}
                   onChange={(e) => setReplyInput(e.target.value)}
                   placeholder="Answer without giving it away..."
-                  className="min-h-[38px] flex-1 rounded-lg border border-slate-700 bg-[#070B19] px-3 text-xs text-white"
+                  className="min-h-[38px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900"
                 />
                 <button
                   type="submit"
                   disabled={!replyInput.trim()}
-                  className="min-h-[38px] rounded-lg bg-violet-600 px-3 text-xs font-semibold text-white"
+                  className="min-h-[38px] rounded-xl bg-[#FF4E1A] px-3.5 text-xs font-semibold text-white"
                 >
                   Reply
                 </button>
               </form>
             ) : (
-              <p className="mt-1 text-slate-400">Waiting for {writerName}&apos;s reply...</p>
+              <p className="mt-1 text-slate-500">Waiting for {writerName}&apos;s reply...</p>
             )}
           </div>
         )}
@@ -454,13 +453,13 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                   type="text"
                   value={interrogationInput}
                   onChange={(e) => setInterrogationInput(e.target.value)}
-                  placeholder="Optional: ask 1 interrogation follow-up question..."
-                  className="min-h-[40px] flex-1 rounded-xl border border-slate-700 bg-[#0A1022] px-3 text-xs text-white placeholder:text-slate-500"
+                  placeholder="Optional: ask 1 follow-up question..."
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-[#FAFAFB] px-3 text-xs text-slate-900 placeholder:text-slate-400"
                 />
                 <button
                   type="submit"
                   disabled={interrogationInput.trim().length < 2}
-                  className="flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-700 bg-[#101831] px-3 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                  className="flex min-h-[42px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-40"
                 >
                   <HelpCircle className="h-3.5 w-3.5" /> Ask
                 </button>
@@ -470,14 +469,14 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
               <button
                 type="button"
                 onClick={() => onAction({ kind: 'guess_truth_bluff', isTruth: true })}
-                className="min-h-[48px] rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/25"
+                className="min-h-[48px] rounded-2xl border-2 border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-100"
               >
                 Truth
               </button>
               <button
                 type="button"
                 onClick={() => onAction({ kind: 'guess_truth_bluff', isTruth: false })}
-                className="min-h-[48px] rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-500/25"
+                className="min-h-[48px] rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800 hover:bg-amber-100"
               >
                 Bluff
               </button>
@@ -486,7 +485,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
         )}
 
         {!isRoundOver && isWriter && (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs font-medium text-slate-500">
             Waiting for {partner?.displayName ?? 'partner'} to call Truth or Bluff...
           </p>
         )}
@@ -504,11 +503,11 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     if (round.stage === 'writing') {
       if (!isWriter) {
         return (
-          <div className="py-4 text-center">
-            <p className="font-display text-lg font-semibold text-white">
+          <div className="py-5 text-center">
+            <p className="font-display text-lg font-bold text-slate-900">
               {writerName} is writing Two Truths &amp; A Lie...
             </p>
-            <p className="mt-1 text-xs text-slate-400">Get ready to spot the fake statement.</p>
+            <p className="mt-1 text-xs text-slate-500">Get ready to spot the fake statement.</p>
           </div>
         );
       }
@@ -522,7 +521,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           }}
           className="space-y-3"
         >
-          <p className="text-xs font-medium text-violet-300">Enter 3 statements &amp; mark the lie</p>
+          <p className="text-xs font-semibold text-[#FF4E1A]">Enter 3 statements &amp; mark the lie</p>
           {[0, 1, 2].map((i) => (
             <div key={i} className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
@@ -535,15 +534,15 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                   setClaims(next);
                 }}
                 placeholder={`Statement ${i + 1}`}
-                className="min-h-[42px] flex-1 rounded-xl border border-slate-700/80 bg-[#0A1022] px-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                className="min-h-[44px] flex-1 rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setLieIdx(i)}
-                className={`min-h-[42px] shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                className={`min-h-[44px] shrink-0 rounded-2xl border-2 px-3.5 py-2 text-xs font-bold ${
                   lieIdx === i
-                    ? 'border-rose-500 bg-rose-500/20 text-rose-100'
-                    : 'border-slate-800 bg-[#0A1022] text-slate-400'
+                    ? 'border-rose-400 bg-rose-50 text-rose-700'
+                    : 'border-slate-200 bg-[#FAFAFB] text-slate-500'
                 }`}
               >
                 {lieIdx === i ? 'Marked as Lie' : 'Mark as Lie'}
@@ -553,7 +552,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           <button
             type="submit"
             disabled={claims.some((c) => c.trim().length < 3)}
-            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#FF4E1A] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#E63E0D] disabled:opacity-50"
           >
             <Send className="h-4 w-4" /> Lock &amp; Challenge {partner?.displayName ?? 'Partner'}
           </button>
@@ -563,7 +562,7 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
 
     return (
       <div className="space-y-3">
-        <p className="text-xs font-medium text-blue-300">
+        <p className="text-xs font-semibold text-[#FF4E1A]">
           {isRoundOver
             ? `${writerName}'s lie is highlighted below`
             : isWriter
@@ -572,10 +571,10 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
         </p>
 
         {round.interrogationQuestion && (
-          <div className="rounded-xl border border-slate-800 bg-[#0A1022] p-3 text-xs">
-            <p className="text-blue-300 font-semibold">Follow-Up Q: &ldquo;{round.interrogationQuestion}&rdquo;</p>
+          <div className="rounded-2xl border border-slate-200 bg-[#FAFAFB] p-3 text-xs">
+            <p className="font-semibold text-blue-700">Follow-Up Q: &ldquo;{round.interrogationQuestion}&rdquo;</p>
             {round.interrogationAnswer ? (
-              <p className="mt-1 text-slate-200">Reply: &ldquo;{round.interrogationAnswer}&rdquo;</p>
+              <p className="mt-1 text-slate-700">Reply: &ldquo;{round.interrogationAnswer}&rdquo;</p>
             ) : isWriter && !isRoundOver ? (
               <form
                 onSubmit={(e) => {
@@ -590,18 +589,18 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                   value={replyInput}
                   onChange={(e) => setReplyInput(e.target.value)}
                   placeholder="Reply to follow-up..."
-                  className="min-h-[36px] flex-1 rounded-lg border border-slate-700 bg-[#070B19] px-3 text-xs text-white"
+                  className="min-h-[38px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900"
                 />
                 <button
                   type="submit"
                   disabled={!replyInput.trim()}
-                  className="min-h-[36px] rounded-lg bg-violet-600 px-3 text-xs font-semibold text-white"
+                  className="min-h-[38px] rounded-xl bg-[#FF4E1A] px-3 text-xs font-semibold text-white"
                 >
                   Reply
                 </button>
               </form>
             ) : (
-              <p className="mt-1 text-slate-400">Waiting for reply...</p>
+              <p className="mt-1 text-slate-500">Waiting for reply...</p>
             )}
           </div>
         )}
@@ -616,18 +615,18 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 type="button"
                 disabled={isWriter || isRoundOver}
                 onClick={() => onAction({ kind: 'guess_lie', lieIndex: idx })}
-                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left text-sm font-medium transition-all ${
+                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-2.5 text-left text-sm font-semibold transition-all ${
                   isActualLie
-                    ? 'border-rose-500 bg-rose-500/15 text-rose-100'
+                    ? 'border-rose-400 bg-rose-50 text-rose-800'
                     : wasGuessed
-                      ? 'border-blue-500 bg-blue-500/15 text-blue-100'
-                      : 'border-slate-800 bg-[#0A1022] text-slate-200 hover:border-slate-600 disabled:hover:border-slate-800'
+                      ? 'border-blue-400 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-[#FAFAFB] text-slate-800 hover:border-[#FF4E1A]/60 disabled:hover:border-slate-200'
                 }`}
               >
                 <span>
                   {idx + 1}. {claim}
                 </span>
-                {isActualLie && <span className="shrink-0 text-xs font-bold text-rose-300">THE LIE</span>}
+                {isActualLie && <span className="shrink-0 text-xs font-bold text-rose-600">THE LIE</span>}
               </button>
             );
           })}
@@ -647,12 +646,12 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
               value={interrogationInput}
               onChange={(e) => setInterrogationInput(e.target.value)}
               placeholder="Optional: ask 1 follow-up question..."
-              className="min-h-[40px] flex-1 rounded-xl border border-slate-700 bg-[#0A1022] px-3 text-xs text-white"
+              className="min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-[#FAFAFB] px-3 text-xs text-slate-900"
             />
             <button
               type="submit"
               disabled={interrogationInput.trim().length < 2}
-              className="min-h-[40px] rounded-xl border border-slate-700 bg-[#101831] px-3 text-xs font-semibold text-slate-200"
+              className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
             >
               Ask Follow-up
             </button>
@@ -672,16 +671,16 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
     return (
       <div className="space-y-4">
         <div>
-          <p className="text-xs font-medium text-violet-300">Mind Sync Prompt</p>
-          <h2 className="mt-1 font-display text-lg font-bold text-white sm:text-xl">{round.prompt}</h2>
+          <p className="text-xs font-semibold text-[#FF4E1A]">Mind Sync Prompt</p>
+          <h2 className="mt-1 font-display text-lg font-bold text-slate-900 sm:text-xl">{round.prompt}</h2>
         </div>
 
         {round.stage === 'writing' ? (
           mySentence ? (
-            <div className="rounded-xl border border-slate-800 bg-[#0A1022] p-4">
-              <p className="text-xs text-slate-400">Your ending is locked:</p>
-              <p className="mt-1 font-display text-base font-semibold text-white">&ldquo;{mySentence}&rdquo;</p>
-              <p className="mt-2 text-xs text-violet-300">
+            <div className="rounded-2xl border border-slate-200 bg-[#FAFAFB] p-4">
+              <p className="text-xs text-slate-500">Your ending is locked:</p>
+              <p className="mt-1 font-display text-base font-bold text-slate-900">&ldquo;{mySentence}&rdquo;</p>
+              <p className="mt-2 text-xs font-semibold text-[#FF4E1A]">
                 Waiting for {partner?.displayName ?? 'partner'} to finish typing...
               </p>
             </div>
@@ -700,12 +699,12 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
                 maxLength={140}
                 onChange={(e) => setSentenceText(e.target.value)}
                 placeholder="Complete the sentence..."
-                className="min-h-[46px] flex-1 rounded-xl border border-slate-700/80 bg-[#0A1022] px-4 py-2 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                className="min-h-[46px] flex-1 rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={sentenceText.trim().length < 2}
-                className="min-h-[46px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-6 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                className="min-h-[46px] rounded-2xl bg-[#FF4E1A] px-6 py-2 text-sm font-semibold text-white hover:bg-[#E63E0D] disabled:opacity-50"
               >
                 Lock Answer
               </button>
@@ -715,9 +714,9 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               {players.map((p) => (
-                <div key={p.id} className="rounded-xl border border-slate-800 bg-[#0A1022] p-3.5">
-                  <p className="text-xs font-medium text-slate-400">{p.displayName} wrote:</p>
-                  <p className="mt-1 font-display text-base font-semibold text-white">
+                <div key={p.id} className="rounded-2xl border border-slate-200 bg-[#FAFAFB] p-4">
+                  <p className="text-xs font-medium text-slate-500">{p.displayName} wrote:</p>
+                  <p className="mt-1 font-display text-base font-bold text-slate-900">
                     &ldquo;{revealed?.[p.id] ?? ''}&rdquo;
                   </p>
                 </div>
@@ -727,24 +726,24 @@ export function PromptSyncBoards({ round, me, partner, players, isRoundOver, onA
             {!isRoundOver && (
               <div>
                 {round.myMatchVote !== null && round.myMatchVote !== undefined ? (
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs font-medium text-slate-500">
                     Waiting for {partner?.displayName ?? 'partner'} to confirm...
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-slate-200">Did your answers match in spirit?</p>
+                    <p className="text-xs font-semibold text-slate-700">Did your answers match in spirit?</p>
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => onAction({ kind: 'vote_sentence_match', matched: true })}
-                        className="min-h-[40px] rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25"
+                        className="min-h-[42px] rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                       >
                         Yes, We Synced!
                       </button>
                       <button
                         type="button"
                         onClick={() => onAction({ kind: 'vote_sentence_match', matched: false })}
-                        className="min-h-[40px] rounded-xl border border-slate-700 bg-[#0A1022] px-4 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-500"
+                        className="min-h-[42px] rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-300"
                       >
                         Not This Time
                       </button>

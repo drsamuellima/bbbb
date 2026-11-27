@@ -64,7 +64,7 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
     e.preventDefault();
     setError(null);
     if (!displayName.trim()) {
-      setError('Please enter your display name.');
+      setError('Please enter your username.');
       return;
     }
     setSubmitting(true);
@@ -88,25 +88,28 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
       <button
         type="button"
         onClick={onBack}
-        className="mb-6 flex min-h-[40px] items-center gap-2 text-sm font-medium text-slate-300 hover:text-white"
+        className="mb-5 flex min-h-[40px] items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"
       >
-        <ArrowLeft className="h-4 w-4" /> Back to Home
+        <ArrowLeft className="h-4 w-4" /> Back
       </button>
 
-      <div className="rounded-2xl border border-slate-800 bg-[#0E152B] p-6 sm:p-8">
-        <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">Create Private Match</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          2 Players · Configure rules, hints, and category before inviting your opponent.
+      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+        <p className="text-xs font-bold tracking-wider text-[#FF4E1A] uppercase">WORD BATTLE Setup</p>
+        <h1 className="mt-1 font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
+          Create Private Match
+        </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          2 Players · Configure rules, hints, and category before inviting your partner.
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-8 grid gap-8 lg:grid-cols-2">
+        <form onSubmit={handleSubmit} className="mt-7 grid gap-8 lg:grid-cols-2">
           {/* Player 1 Profile */}
-          <div className="space-y-6">
-            <h2 className="font-display text-lg font-semibold text-white border-b border-slate-800 pb-2">
+          <div className="space-y-5">
+            <h2 className="border-b border-slate-100 pb-2 font-display text-lg font-extrabold text-slate-900">
               Player 1 Profile
             </h2>
             <ProfileCustomizer
@@ -116,18 +119,18 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
               onChangeName={setDisplayName}
               onChangeAvatar={setAvatar}
               onChangeLocation={setLocationLabel}
-              nameLabel="Player 1 Name"
+              nameLabel="Player 1 Username"
             />
           </div>
 
           {/* Match Configuration */}
           <div className="space-y-5">
-            <h2 className="font-display text-lg font-semibold text-white border-b border-slate-800 pb-2">
+            <h2 className="border-b border-slate-100 pb-2 font-display text-lg font-extrabold text-slate-900">
               Match Settings
             </h2>
 
             <div>
-              <span className="mb-2 block text-sm font-medium text-slate-200">Game Mode</span>
+              <span className="mb-2 block text-sm font-bold text-slate-800">Game Mode</span>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
@@ -140,17 +143,17 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
                     key={m.id}
                     type="button"
                     onClick={() => setGameMode(m.id)}
-                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:text-sm ${
+                    className={`min-h-[44px] rounded-2xl border-2 px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
                       gameMode === m.id
-                        ? 'border-violet-500 bg-violet-600/20 text-white'
-                        : 'border-slate-800 bg-[#0A1022] text-slate-300 hover:border-slate-700'
+                        ? 'border-[#FF4E1A] bg-[#FFF3EE] text-[#FF4E1A]'
+                        : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300'
                     }`}
                   >
                     {m.label}
                   </button>
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-slate-400">
+              <p className="mt-1.5 text-xs text-slate-500">
                 {gameMode === 'competitive' && 'First correct guess scores points based on hints revealed.'}
                 {gameMode === 'cooperative' && 'Team up to crack the word together and share the round points.'}
                 {gameMode === 'sudden_death' && 'One wrong guess immediately awards the round to your rival.'}
@@ -158,14 +161,14 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
             </div>
 
             <div>
-              <label htmlFor="category-select" className="mb-2 block text-sm font-medium text-slate-200">
+              <label htmlFor="category-select" className="mb-2 block text-sm font-bold text-slate-800">
                 Category
               </label>
               <select
                 id="category-select"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-700/70 bg-[#0A1022] px-4 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
               >
                 {DEFAULT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -186,11 +189,11 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <span className="mb-2 block text-sm font-medium text-slate-200">Difficulty</span>
+                <span className="mb-2 block text-sm font-bold text-slate-800">Difficulty</span>
                 <select
                   value={difficulty}
                   onChange={(e) => setDifficulty(e.target.value as Difficulty)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700/70 bg-[#0A1022] px-3 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
                 >
                   <option value="easy">Easy</option>
                   <option value="mixed">Mixed</option>
@@ -200,7 +203,7 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
               </div>
 
               <div>
-                <span className="mb-2 block text-sm font-medium text-slate-200">Rounds</span>
+                <span className="mb-2 block text-sm font-bold text-slate-800">Rounds</span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {[
                     { label: '5', val: 5 },
@@ -211,10 +214,10 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
                       key={r.label}
                       type="button"
                       onClick={() => setTotalRounds(r.val)}
-                      className={`min-h-[44px] rounded-xl border text-sm font-semibold transition-colors ${
+                      className={`min-h-[44px] rounded-2xl border-2 text-sm font-bold transition-colors ${
                         totalRounds === r.val
-                          ? 'border-blue-500 bg-blue-600/20 text-white'
-                          : 'border-slate-800 bg-[#0A1022] text-slate-300 hover:border-slate-700'
+                          ? 'border-[#FF4E1A] bg-[#FFF3EE] text-[#FF4E1A]'
+                          : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300'
                       }`}
                     >
                       {r.label}
@@ -226,8 +229,8 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
 
             <div>
               <div className="mb-2 flex items-center justify-between text-sm">
-                <span className="font-medium text-slate-200">Maximum Hints per Round</span>
-                <span className="font-mono font-bold text-violet-300 tabular-nums">{maxHints} hints</span>
+                <span className="font-bold text-slate-800">Maximum Hints per Round</span>
+                <span className="font-mono font-extrabold text-[#FF4E1A] tabular-nums">{maxHints} hints</span>
               </div>
               <input
                 type="range"
@@ -236,55 +239,55 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
                 step={1}
                 value={maxHints}
                 onChange={(e) => setMaxHints(Number(e.target.value))}
-                className="w-full accent-violet-500"
+                className="w-full accent-[#FF4E1A]"
               />
-              <div className="mt-1 flex justify-between text-xs text-slate-500 tabular-nums">
+              <div className="mt-1 flex justify-between text-xs text-slate-400 tabular-nums">
                 <span>2</span>
                 <span>5 (Default)</span>
                 <span>8</span>
               </div>
             </div>
 
-            <div className="space-y-3 pt-1">
-              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-[#0A1022] px-4 py-2.5">
+            <div className="space-y-2.5 pt-1">
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2.5">
                 <div>
-                  <span className="block text-sm font-medium text-white">30-Second Turn Timer</span>
-                  <span className="text-xs text-slate-400">Auto-passes turn if time runs out</span>
+                  <span className="block text-sm font-bold text-slate-900">30-Second Turn Timer</span>
+                  <span className="text-xs text-slate-500">Auto-passes turn if time runs out</span>
                 </div>
                 <input
                   type="checkbox"
                   checked={turnTimerSeconds === 30}
                   onChange={(e) => setTurnTimerSeconds(e.target.checked ? 30 : null)}
-                  className="h-5 w-5 accent-violet-500"
+                  className="h-5 w-5 accent-[#FF4E1A]"
                 />
               </label>
 
-              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-[#0A1022] px-4 py-2.5">
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2.5">
                 <div>
-                  <span className="block text-sm font-medium text-white">Difficulty Progression</span>
-                  <span className="text-xs text-slate-400">Words get harder as rounds advance</span>
+                  <span className="block text-sm font-bold text-slate-900">Difficulty Progression</span>
+                  <span className="text-xs text-slate-500">Words get harder as rounds advance</span>
                 </div>
                 <input
                   type="checkbox"
                   checked={difficultyProgression}
                   onChange={(e) => setDifficultyProgression(e.target.checked)}
-                  className="h-5 w-5 accent-blue-500"
+                  className="h-5 w-5 accent-[#FF4E1A]"
                 />
               </label>
             </div>
           </div>
 
           {error && (
-            <div className="lg:col-span-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            <div className="lg:col-span-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
               {error}
             </div>
           )}
 
-          <div className="lg:col-span-2 flex justify-end border-t border-slate-800 pt-5">
+          <div className="lg:col-span-2 flex justify-end border-t border-slate-100 pt-5">
             <button
               type="submit"
               disabled={submitting}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-8 py-3 text-base font-semibold text-white transition-transform hover:brightness-110 active:scale-[0.98] disabled:opacity-60 sm:w-auto"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#FF4E1A] px-8 py-3 text-base font-bold text-white shadow-sm transition-transform hover:bg-[#E63E0D] active:scale-[0.98] disabled:opacity-60 sm:w-auto"
             >
               <Play className="h-4 w-4 fill-current" />
               {submitting ? 'Creating Room...' : 'Create Waiting Room'}

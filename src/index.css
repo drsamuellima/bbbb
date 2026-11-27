@@ -1,17 +1,23 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
     --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --sd-bg: #FAFAFB;
+    --sd-surface: #FFFFFF;
+    --sd-ink: #111827;
+    --sd-muted: #6B7280;
+    --sd-accent: #FF4E1A;
+    --sd-accent-hover: #E63E0D;
   }
 
   html {
     font-family: var(--font-sans);
-    background-color: #070B19;
-    color: #F1F5F9;
+    background-color: #FAFAFB;
+    color: #111827;
+    color-scheme: light;
   }
 
   h1, h2, h3, .font-display {
@@ -30,6 +36,15 @@
 
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @keyframes subtlePop {

@@ -53,6 +53,23 @@ import {
   updateCoupleConfig,
   withCoupleLock,
 } from './coupleEngine.ts';
+import {
+  getFriendChatMessages,
+  getFriendCode,
+  getFriendDashboard,
+  getPartyLobby,
+  launchPartyLobbyGame,
+  listLiveRooms,
+  registerProfileDirectory,
+  removeFriend,
+  respondToFriendRequest,
+  respondToPartyJoinRequest,
+  sendFriendChatMessage,
+  sendFriendRequest,
+  sendPartyJoinRequest,
+  updatePartyLobbySelection,
+  upsertPresence,
+} from './socialEngine.ts';
 import { COUPLE_GAMES_CATALOG } from '../shared/coupleGames.ts';
 import type { ClientWsMessage, PlayerProfile, PublicRoomState } from '../shared/types.ts';
 
@@ -142,7 +159,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       res.setHeader('Vary', 'Origin');
     }
     if (req.method === 'OPTIONS') {
@@ -168,14 +185,16 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     });
   });
 
-  app.post('/api/session', (req, res) => {
+  app.post('/api/session', async (req, res) => {
     try {
       ensureCuratedWordBankSeeded();
       const token = extractCallerToken(req);
       const profile = getOrCreateProfile(token);
       setGuestSessionCookie(req, res, profile.sessionToken);
+      await registerProfileDirectory(profile);
       res.json({
         userId: profile.userId,
+        friendCode: getFriendCode(profile.userId),
         displayName: profile.displayName,
         avatar: profile.avatar,
         locationLabel: profile.locationLabel,
@@ -186,7 +205,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.patch('/api/profile', (req, res) => {
+  app.patch('/api/profile', async (req, res) => {
     try {
       const profile = resolveCallerProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
@@ -195,6 +214,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         avatar: typeof req.body?.avatar === 'string' ? req.body.avatar : undefined,
         locationLabel: typeof req.body?.locationLabel === 'string' ? req.body.locationLabel : undefined,
       });
+      await registerProfileDirectory(updated, true);
       res.json(updated);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -601,6 +621,169 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
       if (!coupleRoom) return res.status(404).json({ error: 'Room not found' });
       res.json({ coupleRoom });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Live Rooms, Presence, Friends & Shared Party Lobby Routes ---
+
+  app.get('/api/live-rooms', async (_req, res) => {
+    try {
+      const rooms = await listLiveRooms();
+      res.json({ rooms });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/presence', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const record = await upsertPresence(profile, {
+        status: req.body?.status,
+        currentGameTitle: req.body?.currentGameTitle ?? null,
+        currentRoomCode: req.body?.currentRoomCode ?? null,
+        currentRoomType: req.body?.currentRoomType ?? null,
+      });
+      res.json({ presence: record });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/friends/state', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const dashboard = await getFriendDashboard(profile);
+      res.json(dashboard);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/request', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const query = String(req.body?.query ?? '');
+      const result = await sendFriendRequest(profile, query);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/respond', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const requestId = String(req.body?.requestId ?? '');
+      const accept = Boolean(req.body?.accept);
+      const result = await respondToFriendRequest(profile, requestId, accept);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.delete('/api/friends/:friendUserId', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      await removeFriend(profile, String(req.params.friendUserId ?? ''));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/friends/:friendUserId/chat', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const messages = await getFriendChatMessages(profile, String(req.params.friendUserId ?? ''));
+      res.json({ messages });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/:friendUserId/chat', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const messages = await sendFriendChatMessage(
+        profile,
+        String(req.params.friendUserId ?? ''),
+        String(req.body?.text ?? '')
+      );
+      res.json({ messages });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/join-request', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const friendUserId = String(req.body?.friendUserId ?? '');
+      const request = await sendPartyJoinRequest(profile, friendUserId);
+      res.json({ request });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/join-respond', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const requestId = String(req.body?.requestId ?? '');
+      const accept = Boolean(req.body?.accept);
+      const result = await respondToPartyJoinRequest(profile, requestId, accept);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/party-lobbies/:lobbyCode', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const lobby = await getPartyLobby(req.params.lobbyCode, profile.userId);
+      res.json({ lobby });
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/party-lobbies/:lobbyCode/select', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const lobby = await updatePartyLobbySelection(req.params.lobbyCode, profile, req.body ?? {});
+      res.json({ lobby });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/party-lobbies/:lobbyCode/launch', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const launched = await launchPartyLobbyGame(req.params.lobbyCode, profile);
+      if (launched.kind === 'word_battle') {
+        callbacks.onRoomUpdated?.(launched.room.roomCode, launched.room);
+      } else {
+        callbacks.onCoupleRoomUpdated?.(launched.coupleRoom.roomCode);
+      }
+      res.json(launched);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

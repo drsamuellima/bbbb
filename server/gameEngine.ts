@@ -175,12 +175,14 @@ export function getOrCreateProfile(sessionToken?: string | null): PlayerProfile 
   const defaultName = `Player ${id.slice(0, 4).toUpperCase()}`;
 
   db.prepare(
-    'INSERT OR IGNORE INTO profiles (id, session_token, display_name, avatar, location_label, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    `INSERT INTO profiles (id, session_token, display_name, avatar, location_label, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET session_token = excluded.session_token`
   ).run(id, newToken, defaultName, 'cartographer', 'Global 🌍', now);
 
   const hydrated = db
-    .prepare('SELECT id, session_token, display_name, avatar, location_label FROM profiles WHERE session_token = ?')
-    .get(newToken) as
+    .prepare('SELECT id, session_token, display_name, avatar, location_label FROM profiles WHERE id = ?')
+    .get(id) as
     | { id: string; session_token: string; display_name: string; avatar: string; location_label: string }
     | undefined;
 

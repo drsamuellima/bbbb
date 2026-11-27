@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoupleGameId, CoupleRoomConfig, PublicCoupleRoomState } from '../../shared/coupleGames';
 import type {
+  DirectChatMessage,
+  FriendDashboardState,
+  LiveRoomListing,
+  PartyJoinRequest,
+  PartyLobbyState,
+} from '../../shared/social';
+import type {
   ClientWsMessage,
   PlayerProfile,
   PublicRoomState,
@@ -12,6 +19,7 @@ import { soundEngine } from '../utils/sound';
 
 export interface SessionState extends PlayerProfile {
   sessionToken: string;
+  friendCode?: string;
 }
 
 export type SocketStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -38,6 +46,10 @@ export function useWordBattle() {
   const [session, setSession] = useState<SessionState | null>(null);
   const [room, setRoom] = useState<PublicRoomState | null>(null);
   const [coupleRoom, setCoupleRoom] = useState<PublicCoupleRoomState | null>(null);
+  const [liveRooms, setLiveRooms] = useState<LiveRoomListing[]>([]);
+  const [friendState, setFriendState] = useState<FriendDashboardState | null>(null);
+  const [partyLobby, setPartyLobby] = useState<PartyLobbyState | null>(null);
+  const [friendsPollFast, setFriendsPollFast] = useState(false);
   const [socketStatus, setSocketStatus] = useState<SocketStatus>('disconnected');
   const [toast, setToast] = useState<{
     id: number;
@@ -59,10 +71,17 @@ export function useWordBattle() {
   const sessionRef = useRef<SessionState | null>(null);
   const sessionPromiseRef = useRef<Promise<SessionState> | null>(null);
   const prevTurnPlayerIdRef = useRef<string | null>(null);
+  const handledJoinReqIdsRef = useRef<Set<string>>(new Set());
+  const handledLaunchedLobbyRef = useRef<Set<string>>(new Set());
+  const partyLobbyCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
+
+  useEffect(() => {
+    partyLobbyCodeRef.current = partyLobby?.lobbyCode ?? null;
+  }, [partyLobby?.lobbyCode]);
 
   useEffect(() => {
     soundEngine.enabled = soundEnabled;
@@ -123,7 +142,6 @@ export function useWordBattle() {
     return pending;
   }, []);
 
-  // Bootstrap persistent guest session on mount
   useEffect(() => {
     let cancelled = false;
     ensureSession().catch((err) => {
@@ -265,7 +283,6 @@ export function useWordBattle() {
       }
       wsRef.current = ws;
 
-      // If WebSocket doesn't upgrade quickly (e.g. serverless hosting like Vercel), fall back cleanly to HTTP live polling
       wsConnectTimeoutRef.current = window.setTimeout(() => {
         if (!wsOpenedOnceRef.current && activeRoomCodeRef.current === roomCode.toUpperCase()) {
           startHttpPolling();
@@ -327,7 +344,6 @@ export function useWordBattle() {
           return;
         }
 
-        // If WebSocket failed before ever opening (serverless environment without WS support), switch immediately to HTTP live polling
         if (!wsOpenedOnceRef.current) {
           startHttpPolling();
           return;
@@ -447,6 +463,7 @@ export function useWordBattle() {
             }
           : prev
       );
+      setPartyLobby(null);
       setCoupleRoom(null);
       applyRoomState(createdRoom);
       connectToRoomSocket(createdRoom.roomCode, activeSession.sessionToken, 'word_battle');
@@ -485,6 +502,7 @@ export function useWordBattle() {
             : prev
         );
       }
+      setPartyLobby(null);
       setRoom(null);
       setCoupleRoom(createdCouple);
       connectToRoomSocket(createdCouple.roomCode, activeSession.sessionToken, 'couple_game');
@@ -518,6 +536,7 @@ export function useWordBattle() {
         );
       }
 
+      setPartyLobby(null);
       if (data.kind === 'couple_game') {
         const joinedCouple = data.coupleRoom;
         setRoom(null);
@@ -543,14 +562,360 @@ export function useWordBattle() {
     setCoupleRoom(null);
   }, [closeAllTransports]);
 
+  // --- Live Rooms Directory ---
+
+  const refreshLiveRooms = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/live-rooms'));
+      if (!res.ok) return;
+      const data = await readJsonOrThrow<{ rooms: LiveRoomListing[] }>(res);
+      setLiveRooms(data.rooms ?? []);
+    } catch {
+      // Ignore transient live-room fetch errors
+    }
+  }, []);
+
+  // --- Friends, Join Requests & Shared Party Lobby ---
+
+  const openPartyLobbyByCode = useCallback(
+    async (lobbyCode: string) => {
+      const res = await authFetch(`/api/party-lobbies/${encodeURIComponent(lobbyCode)}`);
+      const data = await readJsonOrThrow<{ lobby: PartyLobbyState }>(res, 'Could not load shared lobby');
+      activeRoomCodeRef.current = null;
+      prevTurnPlayerIdRef.current = null;
+      closeAllTransports();
+      setRoom(null);
+      setCoupleRoom(null);
+      setPartyLobby(data.lobby);
+      return data.lobby;
+    },
+    [authFetch, closeAllTransports]
+  );
+
+  const refreshFriendState = useCallback(async () => {
+    if (!sessionRef.current) return;
+    try {
+      const res = await authFetch('/api/friends/state');
+      if (!res.ok) return;
+      const data = await readJsonOrThrow<FriendDashboardState>(res);
+      setFriendState(data);
+
+      // If any outgoing join request was just accepted by our friend, automatically load both into the shared lobby
+      for (const req of data.outgoingJoinRequests) {
+        if (
+          req.status === 'accepted' &&
+          req.lobbyCode &&
+          !handledJoinReqIdsRef.current.has(req.id)
+        ) {
+          handledJoinReqIdsRef.current.add(req.id);
+          if (partyLobbyCodeRef.current !== req.lobbyCode) {
+            soundEngine.playTurnAlert();
+            showToast('success', `${req.toDisplayName} accepted! Opening shared game lobby...`);
+            void openPartyLobbyByCode(req.lobbyCode);
+          }
+        }
+      }
+    } catch {
+      // Ignore transient friend state polling errors
+    }
+  }, [authFetch, openPartyLobbyByCode, showToast]);
+
+  const sendFriendRequest = useCallback(
+    async (query: string) => {
+      await ensureSession();
+      const res = await authFetch('/api/friends/request', {
+        method: 'POST',
+        body: JSON.stringify({ query }),
+      });
+      const data = await readJsonOrThrow<{ status: string; targetName: string }>(
+        res,
+        'Could not send friend request'
+      );
+      showToast(
+        'success',
+        data.status === 'auto_accepted'
+          ? `You and ${data.targetName} are now friends!`
+          : `Friend request sent to ${data.targetName}.`
+      );
+      await refreshFriendState();
+      return data;
+    },
+    [authFetch, ensureSession, refreshFriendState, showToast]
+  );
+
+  const respondFriendRequest = useCallback(
+    async (requestId: string, accept: boolean) => {
+      const res = await authFetch('/api/friends/respond', {
+        method: 'POST',
+        body: JSON.stringify({ requestId, accept }),
+      });
+      const data = await readJsonOrThrow<{ accepted: boolean; friendName: string }>(
+        res,
+        'Could not update friend request'
+      );
+      showToast(
+        data.accepted ? 'success' : 'info',
+        data.accepted ? `${data.friendName} added to your friends!` : `Declined ${data.friendName}.`
+      );
+      await refreshFriendState();
+      return data;
+    },
+    [authFetch, refreshFriendState, showToast]
+  );
+
+  const removeFriend = useCallback(
+    async (friendUserId: string) => {
+      const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}`, {
+        method: 'DELETE',
+      });
+      await readJsonOrThrow<{ ok: boolean }>(res, 'Could not remove friend');
+      showToast('info', 'Friend removed.');
+      await refreshFriendState();
+    },
+    [authFetch, refreshFriendState, showToast]
+  );
+
+  const fetchFriendChat = useCallback(
+    async (friendUserId: string): Promise<DirectChatMessage[]> => {
+      await ensureSession();
+      const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/chat`);
+      const data = await readJsonOrThrow<{ messages: DirectChatMessage[] }>(
+        res,
+        'Could not load chat messages'
+      );
+      return data.messages ?? [];
+    },
+    [authFetch, ensureSession]
+  );
+
+  const sendFriendChat = useCallback(
+    async (friendUserId: string, text: string): Promise<DirectChatMessage[]> => {
+      await ensureSession();
+      const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/chat`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      const data = await readJsonOrThrow<{ messages: DirectChatMessage[] }>(
+        res,
+        'Could not send chat message'
+      );
+      return data.messages ?? [];
+    },
+    [authFetch, ensureSession]
+  );
+
+  const requestJoinFriend = useCallback(
+    async (friendUserId: string) => {
+      await ensureSession();
+      const res = await authFetch('/api/friends/join-request', {
+        method: 'POST',
+        body: JSON.stringify({ friendUserId }),
+      });
+      const data = await readJsonOrThrow<{ request: PartyJoinRequest }>(
+        res,
+        'Could not send join request'
+      );
+      showToast('info', `Join request sent to ${data.request.toDisplayName}! Waiting for acceptance...`);
+      await refreshFriendState();
+      return data.request;
+    },
+    [authFetch, ensureSession, refreshFriendState, showToast]
+  );
+
+  const respondJoinRequest = useCallback(
+    async (requestId: string, accept: boolean) => {
+      const res = await authFetch('/api/friends/join-respond', {
+        method: 'POST',
+        body: JSON.stringify({ requestId, accept }),
+      });
+      const data = await readJsonOrThrow<{ request: PartyJoinRequest; lobby: PartyLobbyState | null }>(
+        res,
+        'Could not respond to join request'
+      );
+      handledJoinReqIdsRef.current.add(requestId);
+      if (accept && data.lobby) {
+        activeRoomCodeRef.current = null;
+        prevTurnPlayerIdRef.current = null;
+        closeAllTransports();
+        setRoom(null);
+        setCoupleRoom(null);
+        setPartyLobby(data.lobby);
+        soundEngine.playTurnAlert();
+        showToast('success', `Shared lobby opened with ${data.request.fromDisplayName}!`);
+      } else {
+        showToast('info', `Declined join request from ${data.request.fromDisplayName}.`);
+      }
+      await refreshFriendState();
+      return data;
+    },
+    [authFetch, closeAllTransports, refreshFriendState, showToast]
+  );
+
+  const updatePartyLobby = useCallback(
+    async (patch: {
+      selectedKind?: 'word_battle' | 'couple_game';
+      selectedCoupleGameId?: CoupleGameId;
+      wordBattleSettings?: Partial<RoomSettings>;
+      coupleTotalRounds?: number;
+      coupleConfig?: Partial<CoupleRoomConfig>;
+    }) => {
+      if (!partyLobbyCodeRef.current) return;
+      const res = await authFetch(
+        `/api/party-lobbies/${encodeURIComponent(partyLobbyCodeRef.current)}/select`,
+        {
+          method: 'POST',
+          body: JSON.stringify(patch),
+        }
+      );
+      const data = await readJsonOrThrow<{ lobby: PartyLobbyState }>(res, 'Could not update lobby');
+      setPartyLobby(data.lobby);
+    },
+    [authFetch]
+  );
+
+  const launchPartyLobby = useCallback(async () => {
+    if (!partyLobbyCodeRef.current) return;
+    const code = partyLobbyCodeRef.current;
+    const res = await authFetch(`/api/party-lobbies/${encodeURIComponent(code)}/launch`, {
+      method: 'POST',
+    });
+    const data = await readJsonOrThrow<
+      | { lobby: PartyLobbyState; kind: 'word_battle'; room: PublicRoomState }
+      | { lobby: PartyLobbyState; kind: 'couple_game'; coupleRoom: PublicCoupleRoomState }
+    >(res, 'Could not launch game');
+
+    const activeSession = await ensureSession();
+    handledLaunchedLobbyRef.current.add(code);
+    setPartyLobby(null);
+
+    if (data.kind === 'couple_game') {
+      setRoom(null);
+      setCoupleRoom(data.coupleRoom);
+      connectToRoomSocket(data.coupleRoom.roomCode, activeSession.sessionToken, 'couple_game');
+    } else {
+      setCoupleRoom(null);
+      applyRoomState(data.room);
+      connectToRoomSocket(data.room.roomCode, activeSession.sessionToken, 'word_battle');
+    }
+  }, [applyRoomState, authFetch, connectToRoomSocket, ensureSession]);
+
+  const leavePartyLobby = useCallback(() => {
+    setPartyLobby(null);
+  }, []);
+
+  // Presence heartbeat every 4s + immediate sync on state changes
+  useEffect(() => {
+    if (!session) return;
+    const pushPresence = () => {
+      let status: 'online' | 'in_lobby' | 'playing' = 'online';
+      let currentGameTitle: string | null = null;
+      let currentRoomCode: string | null = null;
+      let currentRoomType: 'word_battle' | 'couple_game' | 'party_lobby' | null = null;
+
+      if (partyLobby) {
+        status = 'in_lobby';
+        currentGameTitle = 'Shared Party Lobby';
+        currentRoomCode = partyLobby.lobbyCode;
+        currentRoomType = 'party_lobby';
+      } else if (coupleRoom && coupleRoom.status !== 'completed') {
+        status = coupleRoom.status === 'waiting' ? 'in_lobby' : 'playing';
+        currentGameTitle = coupleRoom.gameTitle;
+        currentRoomCode = coupleRoom.roomCode;
+        currentRoomType = 'couple_game';
+      } else if (room && room.status !== 'completed') {
+        status = room.status === 'waiting' ? 'in_lobby' : 'playing';
+        currentGameTitle = room.settings.categoryLabel
+          ? `WORD BATTLE · ${room.settings.categoryLabel}`
+          : 'WORD BATTLE';
+        currentRoomCode = room.roomCode;
+        currentRoomType = 'word_battle';
+      }
+
+      void authFetch('/api/presence', {
+        method: 'POST',
+        body: JSON.stringify({ status, currentGameTitle, currentRoomCode, currentRoomType }),
+      }).catch(() => undefined);
+    };
+
+    pushPresence();
+    const timer = window.setInterval(pushPresence, 4000);
+    return () => window.clearInterval(timer);
+  }, [
+    authFetch,
+    coupleRoom?.gameTitle,
+    coupleRoom?.roomCode,
+    coupleRoom?.status,
+    partyLobby?.lobbyCode,
+    room?.roomCode,
+    room?.settings.categoryLabel,
+    room?.status,
+    session,
+  ]);
+
+  // Friend state polling (fast 1.2s when waiting on a join request or friends modal open, else 4s)
+  const hasPendingOutgoingJoin = Boolean(
+    friendState?.outgoingJoinRequests.some((r) => r.status === 'pending')
+  );
+
+  useEffect(() => {
+    if (!session) return;
+    void refreshFriendState();
+    const intervalMs = friendsPollFast || hasPendingOutgoingJoin ? 1200 : 4000;
+    const timer = window.setInterval(() => {
+      void refreshFriendState();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [friendsPollFast, hasPendingOutgoingJoin, refreshFriendState, session]);
+
+  // Shared Party Lobby live sync (auto-enters launched match when partner launches)
+  useEffect(() => {
+    const code = partyLobby?.lobbyCode;
+    if (!code) return;
+    let active = true;
+
+    const syncLobby = async () => {
+      try {
+        const res = await authFetch(`/api/party-lobbies/${encodeURIComponent(code)}`);
+        if (!res.ok || !active) return;
+        const data = await readJsonOrThrow<{ lobby: PartyLobbyState }>(res);
+        if (!active) return;
+
+        if (
+          data.lobby.launchedRoomCode &&
+          data.lobby.launchedRoomKind &&
+          !handledLaunchedLobbyRef.current.has(code)
+        ) {
+          handledLaunchedLobbyRef.current.add(code);
+          await joinExistingRoom(data.lobby.launchedRoomCode);
+          return;
+        }
+        setPartyLobby(data.lobby);
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void syncLobby();
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authFetch, joinExistingRoom, partyLobby?.lobbyCode]);
+
   return {
     session,
     room,
     coupleRoom,
+    liveRooms,
+    friendState,
+    partyLobby,
     socketStatus,
     toast,
     soundEnabled,
     setSoundEnabled,
+    setFriendsPollFast,
     showToast,
     authFetch,
     updateMyProfile,
@@ -559,5 +924,17 @@ export function useWordBattle() {
     joinExistingRoom,
     leaveRoom,
     sendAction,
+    refreshLiveRooms,
+    refreshFriendState,
+    sendFriendRequest,
+    respondFriendRequest,
+    removeFriend,
+    fetchFriendChat,
+    sendFriendChat,
+    requestJoinFriend,
+    respondJoinRequest,
+    updatePartyLobby,
+    launchPartyLobby,
+    leavePartyLobby,
   };
 }

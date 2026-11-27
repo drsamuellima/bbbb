@@ -22,10 +22,10 @@ export function PlayerAvatar({ avatarId, name, size = 'md', highlighted = false 
 
   return (
     <div
-      className={`${SIZE_CLASSES[size]} relative shrink-0 overflow-hidden rounded-xl border transition-colors ${
+      className={`${SIZE_CLASSES[size]} relative shrink-0 overflow-hidden rounded-2xl border transition-colors ${
         highlighted
-          ? 'border-violet-400 ring-2 ring-violet-500/30'
-          : 'border-slate-700/60 bg-slate-900'
+          ? 'border-[#FF4E1A] ring-2 ring-[#FF4E1A]/20'
+          : 'border-slate-200 bg-slate-100'
       }`}
     >
       {!failed ? (
@@ -37,7 +37,7 @@ export function PlayerAvatar({ avatarId, name, size = 'md', highlighted = false 
           className="h-full w-full object-cover"
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-900 font-display text-lg font-bold text-slate-100">
+        <div className="flex h-full w-full items-center justify-center bg-[#FFF1EC] font-display text-lg font-bold text-[#FF4E1A]">
           {initial}
         </div>
       )}

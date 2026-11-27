@@ -18,25 +18,25 @@ export function ProfileCustomizer({
   onChangeName,
   onChangeAvatar,
   onChangeLocation,
-  nameLabel = 'Your Display Name',
+  nameLabel = 'Username',
 }: ProfileCustomizerProps) {
   return (
     <div className="space-y-5">
       <div>
-        <label className="mb-2 block text-sm font-medium text-slate-200">{nameLabel}</label>
+        <label className="mb-2 block text-sm font-semibold text-slate-900">{nameLabel}</label>
         <input
           type="text"
           maxLength={28}
           value={displayName}
           onChange={(e) => onChangeName(e.target.value)}
           placeholder="e.g. Elena"
-          className="min-h-[44px] w-full rounded-xl border border-slate-700/70 bg-[#0A1022] px-4 py-2.5 text-base text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+          className="min-h-[46px] w-full rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
         />
       </div>
 
       <div>
-        <span className="mb-2.5 block text-sm font-medium text-slate-200">Choose Avatar</span>
-        <div className="grid grid-cols-4 gap-3">
+        <span className="mb-2.5 block text-sm font-semibold text-slate-900">Choose Avatar</span>
+        <div className="grid grid-cols-4 gap-2.5">
           {AVATAR_OPTIONS.map((opt) => {
             const active = avatar === opt.id;
             return (
@@ -44,14 +44,14 @@ export function ProfileCustomizer({
                 key={opt.id}
                 type="button"
                 onClick={() => onChangeAvatar(opt.id)}
-                className={`flex min-h-[44px] flex-col items-center gap-2 rounded-xl border p-2.5 transition-colors ${
+                className={`flex min-h-[44px] flex-col items-center gap-1.5 rounded-2xl border p-2.5 transition-all ${
                   active
-                    ? 'border-violet-500 bg-violet-500/10 text-white'
-                    : 'border-slate-800 bg-[#0A1022] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    ? 'border-[#FF4E1A] bg-[#FFF3EE] text-[#FF4E1A] shadow-sm'
+                    : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300 hover:text-slate-900'
                 }`}
               >
                 <PlayerAvatar avatarId={opt.id} name={opt.label} size="md" highlighted={active} />
-                <span className="text-xs font-medium whitespace-nowrap">{opt.label}</span>
+                <span className="text-[11px] font-semibold whitespace-nowrap">{opt.label}</span>
               </button>
             );
           })}
@@ -59,8 +59,8 @@ export function ProfileCustomizer({
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-medium text-slate-200">
-          City or Country Badge <span className="font-normal text-slate-400">(Display label only)</span>
+        <label className="mb-2 block text-sm font-semibold text-slate-900">
+          City or Country Badge <span className="font-normal text-slate-400">(Display label)</span>
         </label>
         <input
           type="text"
@@ -68,7 +68,7 @@ export function ProfileCustomizer({
           value={locationLabel}
           onChange={(e) => onChangeLocation(e.target.value)}
           placeholder="e.g. Malta 🇲🇹 or London 🇬🇧"
-          className="min-h-[44px] w-full rounded-xl border border-slate-700/70 bg-[#0A1022] px-4 py-2.5 text-base text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+          className="min-h-[46px] w-full rounded-2xl border border-slate-200 bg-[#FAFAFB] px-4 py-2.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#FF4E1A] focus:bg-white focus:outline-none"
         />
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {LOCATION_PRESETS.slice(0, 8).map((loc) => (
@@ -76,10 +76,10 @@ export function ProfileCustomizer({
               key={loc}
               type="button"
               onClick={() => onChangeLocation(loc)}
-              className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`min-h-[34px] rounded-xl border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                 locationLabel === loc
-                  ? 'border-blue-500 bg-blue-500/15 text-blue-200'
-                  : 'border-slate-800 bg-[#0A1022] text-slate-300 hover:border-slate-700'
+                  ? 'border-[#FF4E1A] bg-[#FFF3EE] text-[#FF4E1A]'
+                  : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300'
               }`}
             >
               {loc}

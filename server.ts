@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { ensureCuratedWordBankSeeded } from './server/db.ts';
 import { createExpressApp } from './server/app.ts';
+import { pushCoupleRoom, pushWordBattleRoom } from './server/remoteStore.ts';
 import { CURATED_CATEGORIES } from './server/wordBank.ts';
 import {
   answerMcq,
@@ -263,6 +264,7 @@ wss.on('connection', (ws) => {
               throw new Error('Unsupported couple game action.');
           }
           broadcastCoupleRoomState(code);
+          void pushCoupleRoom(code);
         });
         return;
       }
@@ -312,6 +314,7 @@ wss.on('connection', (ws) => {
 
         if (after) {
           broadcastRoomState(code, after, prevTurnPlayer);
+          void pushWordBattleRoom(code);
         }
       });
     } catch (err) {

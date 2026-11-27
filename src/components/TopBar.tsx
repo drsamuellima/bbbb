@@ -1,59 +1,71 @@
 import { useState } from 'react';
-import { EMBLEM_IMAGE_SRC } from '../utils/avatars';
+import { getAvatarImage } from '../utils/avatars';
+import type { SessionState } from '../hooks/useGameSocket';
 
 export type AppScreen =
   | 'landing'
   | 'couple-games'
+  | 'friends'
+  | 'live-rooms'
+  | 'stats'
   | 'create'
   | 'join'
   | 'room'
-  | 'stats'
-  | 'packs';
+  | 'packs'
+  | 'party-lobby';
 
 interface TopBarProps {
   activeScreen: AppScreen;
+  session: SessionState | null;
   hasActiveRoom: boolean;
+  hasPartyLobby: boolean;
+  friendBadgeCount: number;
+  liveRoomCount: number;
   onNavigate: (screen: AppScreen) => void;
   onOpenHowToPlay: () => void;
 }
 
-export function TopBar({ activeScreen, hasActiveRoom, onNavigate, onOpenHowToPlay }: TopBarProps) {
-  const [logoFailed, setLogoFailed] = useState(false);
+export function TopBar({
+  activeScreen,
+  session,
+  hasActiveRoom,
+  hasPartyLobby,
+  friendBadgeCount,
+  liveRoomCount,
+  onNavigate,
+  onOpenHowToPlay,
+}: TopBarProps) {
+  const [avatarErr, setAvatarErr] = useState(false);
+  const avatarSrc = getAvatarImage(session?.avatar ?? 'cartographer');
+  const initial = (session?.displayName?.trim()[0] || 'P').toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070B19]/90 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
-        {/* Zone 1: Brand Mark */}
+    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        {/* Zone 1: ShortDistance Brand Mark */}
         <button
           type="button"
           onClick={() => onNavigate('landing')}
-          className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-400"
+          className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4E1A]"
         >
-          {!logoFailed ? (
-            <img
-              src={EMBLEM_IMAGE_SRC}
-              alt="WORD BATTLE crest"
-              referrerPolicy="no-referrer"
-              onError={() => setLogoFailed(true)}
-              className="h-8 w-8 rounded-lg border border-slate-700/60 object-cover"
-            />
-          ) : (
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-blue-600 font-display text-sm font-bold text-white">
-              WB
-            </span>
-          )}
-          <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-            WORD BATTLE
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FF4E1A] text-white shadow-xs">
+            <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="2.4">
+              <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" strokeLinejoin="round" />
+              <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            ShortDistance
           </span>
         </button>
 
-        {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+        {/* Zone 2: Desktop Single-Line Navigation */}
+        <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-500">
           <button
             type="button"
             onClick={() => onNavigate('landing')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              activeScreen === 'landing' ? 'text-white underline decoration-violet-400 underline-offset-8' : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
+              activeScreen === 'landing' ? 'text-[#FF4E1A]' : ''
             }`}
           >
             Home
@@ -61,56 +73,98 @@ export function TopBar({ activeScreen, hasActiveRoom, onNavigate, onOpenHowToPla
           <button
             type="button"
             onClick={() => onNavigate('couple-games')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              activeScreen === 'couple-games' ? 'text-white underline decoration-violet-400 underline-offset-8' : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
+              activeScreen === 'couple-games' || activeScreen === 'create' ? 'text-[#FF4E1A]' : ''
             }`}
           >
-            15 Couple Games
+            Find Game
           </button>
           <button
             type="button"
-            onClick={onOpenHowToPlay}
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white"
+            onClick={() => onNavigate('friends')}
+            className={`relative flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
+              activeScreen === 'friends' ? 'text-[#FF4E1A]' : ''
+            }`}
           >
-            How to Play
+            Friends &amp; Chat
+            {friendBadgeCount > 0 && (
+              <span className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#FF4E1A] px-1 text-[10px] font-bold text-white">
+                {friendBadgeCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('live-rooms')}
+            className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
+              activeScreen === 'live-rooms' || activeScreen === 'join' ? 'text-[#FF4E1A]' : ''
+            }`}
+          >
+            Live Rooms
+            {liveRoomCount > 0 && (
+              <span className="font-mono text-xs font-bold text-emerald-600 tabular-nums">
+                ({liveRoomCount})
+              </span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => onNavigate('stats')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              activeScreen === 'stats' ? 'text-white underline decoration-violet-400 underline-offset-8' : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 ${
+              activeScreen === 'stats' ? 'text-[#FF4E1A]' : ''
             }`}
           >
-            Statistics
+            Profile
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('packs')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              activeScreen === 'packs' ? 'text-white underline decoration-violet-400 underline-offset-8' : ''
-            }`}
+            onClick={onOpenHowToPlay}
+            className="whitespace-nowrap shrink-0 transition-colors hover:text-slate-900"
           >
-            Word Packs
+            Rules
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0">
+        {/* Zone 3: Primary Action or Profile Avatar */}
+        <div className="flex shrink-0 items-center gap-2.5">
           {hasActiveRoom ? (
             <button
               type="button"
               onClick={() => onNavigate('room')}
-              className="min-h-[40px] whitespace-nowrap shrink-0 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-semibold text-white transition-transform hover:brightness-110 active:scale-[0.98]"
+              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-[#FF4E1A] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#E63E0D] sm:text-sm"
             >
               Return to Match
+            </button>
+          ) : hasPartyLobby ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('party-lobby')}
+              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 sm:text-sm"
+            >
+              Shared Lobby
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => onNavigate('create')}
-              className="min-h-[40px] whitespace-nowrap shrink-0 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-semibold text-white transition-transform hover:brightness-110 active:scale-[0.98]"
+              onClick={() => onNavigate('stats')}
+              aria-label="Open Profile"
+              className="flex items-center gap-2 rounded-full border border-slate-200 bg-[#FAFAFB] p-0.5 pr-2.5 transition-colors hover:border-[#FF4E1A]/50"
             >
-              Create Game
+              {!avatarErr ? (
+                <img
+                  src={avatarSrc}
+                  alt={session?.displayName ?? 'Player'}
+                  onError={() => setAvatarErr(true)}
+                  className="h-8 w-8 rounded-full object-cover"
+                />
+              ) : (
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FFF3EE] text-xs font-bold text-[#FF4E1A]">
+                  {initial}
+                </span>
+              )}
+              <span className="max-w-[96px] truncate text-xs font-bold text-slate-800">
+                {session?.displayName ?? 'Profile'}
+              </span>
             </button>
           )}
         </div>

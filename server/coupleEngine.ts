@@ -1905,7 +1905,14 @@ export function handleCoupleGameAction(
         }
         round.timings = round.timings ?? {};
         if (round.timings[caller.id] !== undefined) throw new Error('Already locked.');
-        const elapsed = Number(((Date.now() - round.syncStartedAtMs) / 1000).toFixed(2));
+        const clientElapsed =
+          typeof action.elapsedSeconds === 'number' &&
+          Number.isFinite(action.elapsedSeconds) &&
+          action.elapsedSeconds >= 0.1 &&
+          action.elapsedSeconds <= 30
+            ? Number(action.elapsedSeconds.toFixed(2))
+            : null;
+        const elapsed = clientElapsed ?? Number(((Date.now() - round.syncStartedAtMs) / 1000).toFixed(2));
         round.timings[caller.id] = elapsed;
 
         if (round.timings[opponent.id] !== undefined) {

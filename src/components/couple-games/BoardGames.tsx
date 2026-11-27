@@ -13,7 +13,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
   const isMyTurn = round.actorPlayerId === me.id;
   const turnOwnerName = players.find((p) => p.id === round.actorPlayerId)?.displayName ?? 'Partner';
 
-  // 1. 3D Crown Tic-Tac-Toe
+  // 1. Crown Tic-Tac-Toe
   if (round.gameId === 'tic_tac_toe') {
     const board = (round.board ?? []) as Array<number | null>;
     const winSet = new Set((round.winningCells ?? []) as number[]);
@@ -21,23 +21,23 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
       round.moveQueues && round.moveQueues[me.seat]?.length === 3 ? round.moveQueues[me.seat][0] : -1;
 
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-slate-300">
+          <p className="text-sm font-semibold text-slate-800">
             {isRoundOver
               ? round.outcomeTitle
               : isMyTurn
-                ? `Your turn (${me.seat === 1 ? 'X' : 'O'}) — click 3D board tiles or grid below`
+                ? `Your turn (${me.seat === 1 ? 'X' : 'O'}) — tap an empty tile`
                 : `Waiting for ${turnOwnerName} (${me.seat === 1 ? 'O' : 'X'})...`}
           </p>
           {round.moveQueues && (
-            <span className="font-mono text-xs text-violet-300">
-              Infinite Shift (3-piece limit{nextLift >= 0 ? ` · oldest #${nextLift + 1} lifts next` : ''})
+            <span className="font-mono text-xs font-semibold text-[#FF4E1A]">
+              Infinite Shift{nextLift >= 0 ? ` · #${nextLift + 1} lifts next` : ''}
             </span>
           )}
         </div>
 
-        <div className="mx-auto grid max-w-[260px] grid-cols-3 gap-2">
+        <div className="mx-auto grid max-w-[300px] grid-cols-3 gap-2.5">
           {board.map((cell, idx) => {
             const isWinCell = winSet.has(idx);
             const isNextLift = idx === nextLift;
@@ -50,19 +50,19 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
                   soundEngine.playTap();
                   onAction({ kind: 'place_mark', index: idx });
                 }}
-                className={`flex h-16 items-center justify-center rounded-xl border font-display text-2xl font-extrabold transition-all ${
+                className={`flex h-22 items-center justify-center rounded-2xl border-2 font-display text-3xl font-extrabold transition-all active:scale-95 ${
                   isWinCell
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-600 shadow-sm'
                     : isNextLift
-                      ? 'border-amber-400/50 bg-amber-500/10 text-amber-200 opacity-65'
+                      ? 'border-amber-400 bg-amber-50 text-amber-600 opacity-75'
                       : cell === 1
-                        ? 'border-violet-500/40 bg-violet-600/15 text-violet-300'
+                        ? 'border-[#FF4E1A]/40 bg-[#FFF3EE] text-[#FF4E1A]'
                         : cell === 2
-                          ? 'border-blue-500/40 bg-blue-600/15 text-blue-300'
-                          : 'border-slate-800 bg-[#0A1022] text-slate-500 hover:border-slate-600 disabled:hover:border-slate-800'
+                          ? 'border-blue-400/50 bg-blue-50 text-blue-600'
+                          : 'border-slate-200 bg-[#FAFAFB] text-slate-300 hover:border-[#FF4E1A]/60 disabled:hover:border-slate-200'
                 }`}
               >
-                {cell === 1 ? 'X' : cell === 2 ? 'O' : idx + 1}
+                {cell === 1 ? 'X' : cell === 2 ? 'O' : ''}
               </button>
             );
           })}
@@ -71,40 +71,85 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
     );
   }
 
-  // 2. Four-in-a-Row 3D
+  // 2. Four-in-a-Row (Full interactive 7x6 2D gravity grid)
   if (round.gameId === 'connect_four') {
     const grid = (round.board ?? []) as Array<Array<number | null>>;
+    const winCells = new Set(
+      ((round.winningCells ?? []) as Array<[number, number]>).map(([r, c]) => `${r}:${c}`)
+    );
 
     return (
-      <div className="space-y-3">
+      <div className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-slate-300">
+          <p className="text-sm font-semibold text-slate-800">
             {isRoundOver
               ? round.outcomeTitle
               : isMyTurn
-                ? `Your turn (${me.seat === 1 ? 'Violet' : 'Blue'}) — click any 3D column or drop button`
+                ? `Your turn (${me.seat === 1 ? 'Orange' : 'Blue'}) — tap any column to drop`
                 : `Waiting for ${turnOwnerName} to drop a disc...`}
           </p>
+          <div className="flex items-center gap-3 text-xs font-semibold text-slate-500">
+            <span className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-[#FF4E1A]" /> {players[0]?.displayName ?? 'P1'}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-blue-600" /> {players[1]?.displayName ?? 'P2'}
+            </span>
+          </div>
         </div>
 
-        <div className="grid grid-cols-7 gap-2">
-          {[0, 1, 2, 3, 4, 5, 6].map((col) => {
-            const colFull = grid[0]?.[col] !== null;
-            return (
-              <button
-                key={col}
-                type="button"
-                disabled={!isMyTurn || colFull || isRoundOver}
-                onClick={() => {
-                  soundEngine.playDiscDrop();
-                  onAction({ kind: 'drop_disc', col });
-                }}
-                className="min-h-[44px] rounded-xl border border-slate-700 bg-[#0A1022] font-mono text-xs font-bold text-slate-200 transition-colors hover:border-violet-400 hover:text-white disabled:opacity-35"
-              >
-                ↓ {col + 1}
-              </button>
-            );
-          })}
+        <div className="mx-auto max-w-md rounded-3xl bg-slate-900 p-3 shadow-md">
+          {/* Column drop indicators */}
+          <div className="mb-2 grid grid-cols-7 gap-1.5">
+            {[0, 1, 2, 3, 4, 5, 6].map((col) => {
+              const colFull = grid[0]?.[col] !== null;
+              return (
+                <button
+                  key={col}
+                  type="button"
+                  disabled={!isMyTurn || colFull || isRoundOver}
+                  onClick={() => {
+                    soundEngine.playDiscDrop();
+                    onAction({ kind: 'drop_disc', col });
+                  }}
+                  className="flex min-h-[34px] items-center justify-center rounded-xl bg-slate-800 font-mono text-xs font-bold text-slate-200 transition-colors hover:bg-[#FF4E1A] hover:text-white disabled:opacity-30"
+                >
+                  ↓
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 6x7 Interactive Board */}
+          <div className="grid grid-cols-7 gap-1.5">
+            {grid.map((rowArr, rIdx) =>
+              rowArr.map((cell, cIdx) => {
+                const isWin = winCells.has(`${rIdx}:${cIdx}`);
+                const colFull = grid[0]?.[cIdx] !== null;
+                const isLast =
+                  round.lastMove?.row === rIdx && round.lastMove?.col === cIdx;
+                return (
+                  <button
+                    key={`${rIdx}-${cIdx}`}
+                    type="button"
+                    aria-label={`Row ${rIdx + 1} Column ${cIdx + 1}`}
+                    disabled={!isMyTurn || colFull || isRoundOver}
+                    onClick={() => {
+                      soundEngine.playDiscDrop();
+                      onAction({ kind: 'drop_disc', col: cIdx });
+                    }}
+                    className={`aspect-square w-full rounded-full transition-transform active:scale-95 ${
+                      cell === 1
+                        ? 'bg-[#FF4E1A]'
+                        : cell === 2
+                          ? 'bg-blue-500'
+                          : 'bg-slate-800 hover:bg-slate-700'
+                    } ${isWin ? 'ring-4 ring-emerald-400' : isLast ? 'ring-2 ring-white' : ''}`}
+                  />
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     );
@@ -115,18 +160,18 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
     const cards = round.cards ?? [];
 
     return (
-      <div className="space-y-3">
+      <div className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-slate-200">
+          <p className="text-sm font-semibold text-slate-800">
             {isRoundOver
               ? round.outcomeTitle
               : isMyTurn
-                ? 'Your turn — click 3D floating cards or slots below!'
+                ? 'Your turn — tap cards to find matching pairs!'
                 : `Waiting for ${turnOwnerName} to flip...`}
           </p>
           <div className="flex items-center gap-2">
             {(round.pairStreak ?? 0) > 0 && (
-              <span className="font-mono text-xs font-bold text-amber-300">
+              <span className="font-mono text-xs font-bold text-[#FF4E1A]">
                 {round.pairStreak}x Combo!
               </span>
             )}
@@ -134,15 +179,15 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
               <button
                 type="button"
                 onClick={() => onAction({ kind: 'clear_memory_mismatch' })}
-                className="min-h-[34px] rounded-lg border border-slate-700 bg-[#0A1022] px-3 text-xs font-medium text-slate-300 hover:text-white"
+                className="min-h-[36px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#FF4E1A] hover:text-[#FF4E1A]"
               >
-                Reset Mismatch
+                Hide Mismatch
               </button>
             )}
           </div>
         </div>
 
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-2">
+        <div className="mx-auto grid max-w-sm grid-cols-4 gap-2.5">
           {cards.map((card) => {
             const owner = card.matchedBy ? players.find((p) => p.id === card.matchedBy) : null;
             const disabled =
@@ -159,17 +204,21 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
                   soundEngine.playCardFlip();
                   onAction({ kind: 'flip_card', index: card.id });
                 }}
-                className={`flex min-h-[44px] items-center justify-center rounded-xl border text-lg transition-all ${
+                className={`flex aspect-square items-center justify-center rounded-2xl border-2 text-2xl transition-all active:scale-95 ${
                   card.matchedBy
                     ? owner?.seat === 1
-                      ? 'border-violet-500/60 bg-violet-600/20'
-                      : 'border-blue-500/60 bg-blue-600/20'
+                      ? 'border-[#FF4E1A] bg-[#FFF3EE]'
+                      : 'border-blue-500 bg-blue-50'
                     : card.revealed
-                      ? 'border-slate-500 bg-[#141D3B]'
-                      : 'border-slate-800 bg-[#0A1022] hover:border-violet-500/60'
+                      ? 'border-slate-300 bg-white shadow-sm'
+                      : 'border-slate-200 bg-[#FAFAFB] hover:border-[#FF4E1A]/60'
                 }`}
               >
-                {card.revealed ? card.symbol : <span className="font-mono text-xs text-slate-500">#{card.id + 1}</span>}
+                {card.revealed ? (
+                  card.symbol
+                ) : (
+                  <span className="font-mono text-xs font-bold text-slate-400">#{card.id + 1}</span>
+                )}
               </button>
             );
           })}
