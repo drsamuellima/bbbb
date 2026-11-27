@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Gamepad2, Home, Radio, UserCircle2, Users } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Gamepad2, Heart, Home, Radio, UserCircle2, Users } from 'lucide-react';
 import type { CoupleGameId } from '../shared/coupleGames';
 import { useWordBattle } from './hooks/useGameSocket';
 import { TopBar, type AppScreen } from './components/TopBar';
@@ -41,11 +41,23 @@ export default function App() {
     leaveRoom,
     sendAction,
     refreshLiveRooms,
+    searchPlayers,
     sendFriendRequest,
+    cancelFriendRequest,
     respondFriendRequest,
     removeFriend,
     fetchFriendChat,
     sendFriendChat,
+    reactFriendChat,
+    pingFriendTyping,
+    respondChatGameInvite,
+    sendCoupleRequest,
+    respondCoupleRequest,
+    updateCoupleDetails,
+    unlinkCouple,
+    fetchRoomChat,
+    sendRoomChat,
+    fetchRoomRelationship,
     requestJoinFriend,
     respondJoinRequest,
     updatePartyLobby,
@@ -60,6 +72,8 @@ export default function App() {
   const [preselectedCoupleGame, setPreselectedCoupleGame] = useState<CoupleGameId | null>(null);
   const [chatTargetFriendId, setChatTargetFriendId] = useState<string | null>(null);
   const [joinReqBusyId, setJoinReqBusyId] = useState<string | null>(null);
+  const [coupleReqBusyId, setCoupleReqBusyId] = useState<string | null>(null);
+  const handledAddFriendRef = useRef(false);
 
   // Detect ?join=ROOMCODE invitation links
   useEffect(() => {
@@ -70,6 +84,28 @@ export default function App() {
       setScreen('join');
     }
   }, []);
+
+  // Detect ?addFriend=WB-XXXXXX shareable friend invite links once session initializes
+  useEffect(() => {
+    if (!session || handledAddFriendRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const addFriendCode = params.get('addFriend');
+    if (!addFriendCode) return;
+
+    handledAddFriendRef.current = true;
+    const cleaned = addFriendCode.trim().toUpperCase();
+    params.delete('addFriend');
+    const qs = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+
+    if (cleaned && cleaned !== (session.friendCode ?? '').toUpperCase()) {
+      void sendFriendRequest(cleaned).finally(() => {
+        setScreen('friends');
+      });
+    } else {
+      setScreen('friends');
+    }
+  }, [session, sendFriendRequest]);
 
   // Automatically enter room view when a room becomes active
   useEffect(() => {
@@ -94,14 +130,24 @@ export default function App() {
   }, [screen, setFriendsPollFast, refreshLiveRooms]);
 
   const pendingFriendCount = friendState?.incomingFriendRequests.length ?? 0;
+  const pendingCoupleRequests = friendState?.incomingCoupleRequests ?? [];
   const pendingJoinRequests = (friendState?.incomingJoinRequests ?? []).filter(
     (r) => r.status === 'pending'
   );
-  const friendBadgeCount = pendingFriendCount + pendingJoinRequests.length;
+  const friendBadgeCount =
+    pendingFriendCount + pendingJoinRequests.length + pendingCoupleRequests.length;
   const liveRoomCount = liveRooms.length;
 
   function renderRoomScreen() {
     if (!session) return null;
+
+    const roomSocialProps = {
+      fetchRoomRelationship,
+      fetchRoomChat,
+      sendRoomChat,
+      onSendFriendRequest: sendFriendRequest,
+      onSendCoupleRequest: sendCoupleRequest,
+    };
 
     if (coupleRoom) {
       return (
@@ -127,6 +173,7 @@ export default function App() {
             leaveRoom();
             setScreen('landing');
           }}
+          {...roomSocialProps}
         />
       );
     }
@@ -143,6 +190,7 @@ export default function App() {
             leaveRoom();
             setScreen('landing');
           }}
+          {...roomSocialProps}
         />
       );
     }
@@ -162,6 +210,7 @@ export default function App() {
           onSubmitGuess={(guess) => sendAction({ type: 'submit_guess', guess })}
           onPassTurn={() => sendAction({ type: 'pass_turn' })}
           onEndMatch={() => sendAction({ type: 'end_match' })}
+          {...roomSocialProps}
         />
       );
     }
@@ -170,8 +219,10 @@ export default function App() {
       return (
         <RoundResultsView
           room={room}
+          currentUserId={session.userId}
           onNextRound={() => sendAction({ type: 'next_round' })}
           onEndMatch={() => sendAction({ type: 'end_match' })}
+          {...roomSocialProps}
         />
       );
     }
@@ -179,6 +230,7 @@ export default function App() {
     return (
       <MatchResultsView
         room={room}
+        currentUserId={session.userId}
         onRematch={() => sendAction({ type: 'rematch' })}
         onSuddenDeathTiebreaker={() => sendAction({ type: 'sudden_death_tiebreaker' })}
         onCreateNewRoom={() => {
@@ -189,6 +241,7 @@ export default function App() {
           leaveRoom();
           setScreen('landing');
         }}
+        {...roomSocialProps}
       />
     );
   }
@@ -205,6 +258,60 @@ export default function App() {
         onNavigate={(next) => setScreen(next)}
         onOpenHowToPlay={() => setHowToPlayOpen(true)}
       />
+
+      {/* Global Incoming Couple Invite Banner */}
+      {pendingCoupleRequests.length > 0 && screen !== 'friends' && (
+        <div className="border-b border-rose-200 bg-rose-50">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+            <div className="flex items-center gap-2.5">
+              <img
+                src={getAvatarImage(pendingCoupleRequests[0].fromAvatar)}
+                alt={pendingCoupleRequests[0].fromDisplayName}
+                className="h-8 w-8 rounded-xl object-cover"
+              />
+              <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                <Heart className="mr-1 inline h-3.5 w-3.5 fill-rose-500 text-rose-500" />
+                {pendingCoupleRequests[0].fromDisplayName} wants to link as a Couple (Met{' '}
+                {pendingCoupleRequests[0].metDate})!
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={coupleReqBusyId === pendingCoupleRequests[0].id}
+                onClick={async () => {
+                  const id = pendingCoupleRequests[0].id;
+                  setCoupleReqBusyId(id);
+                  try {
+                    await respondCoupleRequest(id, true);
+                  } finally {
+                    setCoupleReqBusyId(null);
+                  }
+                }}
+                className="min-h-[34px] rounded-xl bg-[#FF4E1A] px-3.5 text-xs font-bold text-white hover:bg-[#E63E0D] disabled:opacity-60"
+              >
+                Accept Couple
+              </button>
+              <button
+                type="button"
+                disabled={coupleReqBusyId === pendingCoupleRequests[0].id}
+                onClick={async () => {
+                  const id = pendingCoupleRequests[0].id;
+                  setCoupleReqBusyId(id);
+                  try {
+                    await respondCoupleRequest(id, false);
+                  } finally {
+                    setCoupleReqBusyId(null);
+                  }
+                }}
+                className="min-h-[34px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Incoming Friend Join-Request Banner (when outside active match/friends view) */}
       {pendingJoinRequests.length > 0 && screen !== 'friends' && screen !== 'party-lobby' && (
@@ -315,13 +422,22 @@ export default function App() {
             friendState={friendState}
             initialChatFriendId={chatTargetFriendId}
             onClearInitialChatFriend={() => setChatTargetFriendId(null)}
+            onSearchPlayers={searchPlayers}
             onSendFriendRequest={sendFriendRequest}
+            onCancelFriendRequest={cancelFriendRequest}
             onRespondFriendRequest={respondFriendRequest}
             onRemoveFriend={removeFriend}
             onRequestJoinFriend={requestJoinFriend}
             onRespondJoinRequest={respondJoinRequest}
             onFetchChat={fetchFriendChat}
             onSendChat={sendFriendChat}
+            onReactChat={reactFriendChat}
+            onPingTyping={pingFriendTyping}
+            onRespondChatGameInvite={respondChatGameInvite}
+            onSendCoupleRequest={sendCoupleRequest}
+            onRespondCoupleRequest={respondCoupleRequest}
+            onUpdateCoupleDetails={updateCoupleDetails}
+            onUnlinkCouple={unlinkCouple}
           />
         ) : screen === 'live-rooms' ? (
           <LiveRoomsSection
@@ -358,6 +474,15 @@ export default function App() {
           <StatsAndHistoryView
             authFetch={authFetch}
             friendCode={friendState?.myFriendCode ?? session?.friendCode}
+            coupleProfile={friendState?.coupleProfile ?? null}
+            incomingCoupleRequests={friendState?.incomingCoupleRequests ?? []}
+            outgoingCoupleRequests={friendState?.outgoingCoupleRequests ?? []}
+            friends={friendState?.friends ?? []}
+            onRespondCoupleRequest={respondCoupleRequest}
+            onSendCoupleRequest={sendCoupleRequest}
+            onUpdateCoupleDetails={updateCoupleDetails}
+            onUnlinkCouple={unlinkCouple}
+            onOpenFriends={() => setScreen('friends')}
             onUpdateProfile={updateMyProfile}
             onBack={() => setScreen('landing')}
           />

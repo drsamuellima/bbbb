@@ -13,9 +13,11 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import type { RoomChatMessage, RoomRelationshipSnapshot } from '../../shared/social';
 import type { PublicRoomState } from '../../shared/types';
 import type { SocketStatus } from '../hooks/useGameSocket';
 import { soundEngine } from '../utils/sound';
+import { InGameSocialPanel } from './InGameSocialPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface ActiveGameViewProps {
@@ -31,6 +33,11 @@ interface ActiveGameViewProps {
   onSubmitGuess: (guess: string) => void;
   onPassTurn: () => void;
   onEndMatch: () => void;
+  fetchRoomRelationship: (roomCode: string) => Promise<RoomRelationshipSnapshot | null>;
+  fetchRoomChat: (roomCode: string) => Promise<RoomChatMessage[]>;
+  sendRoomChat: (roomCode: string, text: string, kind?: 'text' | 'emote') => Promise<RoomChatMessage[]>;
+  onSendFriendRequest: (query: string) => Promise<unknown>;
+  onSendCoupleRequest: (friendUserId: string, metDate: string, coupleName?: string) => Promise<unknown>;
 }
 
 function potentialPoints(hintsRevealed: number): number {
@@ -55,6 +62,11 @@ export function ActiveGameView({
   onSubmitGuess,
   onPassTurn,
   onEndMatch,
+  fetchRoomRelationship,
+  fetchRoomChat,
+  sendRoomChat,
+  onSendFriendRequest,
+  onSendCoupleRequest,
 }: ActiveGameViewProps) {
   const [drawer, setDrawer] = useState<'none' | 'question' | 'guess'>('none');
   const [questionText, setQuestionText] = useState('');
@@ -229,6 +241,19 @@ export function ActiveGameView({
           <span className="text-xs text-slate-500">{room.lastActionSummary}</span>
         )}
       </div>
+
+      {/* Live Social Bar: Partner Friend/Couple Pool + Quick Emotes + Match Chat */}
+      <InGameSocialPanel
+        roomCode={room.roomCode}
+        currentUserId={currentUserId}
+        partnerCount={room.players.length}
+        scoreSignature={room.players.map((p) => p.score).join(':')}
+        fetchRoomRelationship={fetchRoomRelationship}
+        fetchRoomChat={fetchRoomChat}
+        sendRoomChat={sendRoomChat}
+        onSendFriendRequest={onSendFriendRequest}
+        onSendCoupleRequest={onSendCoupleRequest}
+      />
 
       {/* Main Arena: Word Pattern + Hints + Questions */}
       <div className="grid gap-4 lg:grid-cols-12">

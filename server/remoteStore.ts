@@ -70,14 +70,33 @@ function createSqliteKvAdapter(): KvAdapter {
   };
 }
 
+function sanitizePostgresConnectionString(connectionString: string, isLocal: boolean): string {
+  if (isLocal) return connectionString;
+  try {
+    const parsed = new URL(connectionString);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    return parsed.toString();
+  } catch {
+    return connectionString
+      .replace(/([?&])(sslmode|sslrootcert|sslcert|sslkey)=[^&]*/gi, '$1')
+      .replace(/\?&/, '?')
+      .replace(/[?&]+$/, '');
+  }
+}
+
 function createPostgresAdapter(connectionString: string): KvAdapter {
   const isLocal =
     connectionString.includes('localhost') ||
     connectionString.includes('127.0.0.1') ||
     connectionString.includes('sslmode=disable');
 
+  const cleanConnectionString = sanitizePostgresConnectionString(connectionString, isLocal);
+
   const pool = new Pool({
-    connectionString,
+    connectionString: cleanConnectionString,
     max: 5,
     idleTimeoutMillis: 15000,
     connectionTimeoutMillis: 8000,
@@ -331,6 +350,26 @@ function createKvAdapter(): KvAdapter {
   return createSqliteKvAdapter();
 }
 
+const sqliteFallback = createSqliteKvAdapter();
+let warnedRemoteFallback = false;
+
+function isRemoteTransportOrCertError(err: unknown): boolean {
+  const msg = ((err as Error)?.message ?? String(err ?? '')).toLowerCase();
+  const code = ((err as { code?: string })?.code ?? '').toUpperCase();
+  return (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'ERR_TLS_CERT_ALTNAME_INVALID' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
+    code === 'ETIMEDOUT' ||
+    msg.includes('self-signed certificate') ||
+    msg.includes('certificate') ||
+    msg.includes('fetch failed')
+  );
+}
+
 function getAdapter(): KvAdapter {
   if (!cachedAdapter) {
     cachedAdapter = createKvAdapter();
@@ -348,15 +387,93 @@ export function getRemoteStoreKind(): 'upstash_kv' | 'postgres' | 'supabase' | n
 }
 
 export async function kvGet<T>(key: string): Promise<T | null> {
-  return getAdapter().getJson<T>(key);
+  const adapter = getAdapter();
+  try {
+    return await adapter.getJson<T>(key);
+  } catch (err) {
+    if (adapter.kind !== 'sqlite_kv' && isRemoteTransportOrCertError(err)) {
+      if (!warnedRemoteFallback) {
+        warnedRemoteFallback = true;
+        console.warn('[WORD BATTLE] Remote store read failed, falling back to local store:', (err as Error).message);
+      }
+      return sqliteFallback.getJson<T>(key);
+    }
+    throw err;
+  }
 }
 
 export async function kvSet(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-  return getAdapter().setJson(key, value, ttlSeconds);
+  const adapter = getAdapter();
+  try {
+    await adapter.setJson(key, value, ttlSeconds);
+  } catch (err) {
+    if (adapter.kind !== 'sqlite_kv' && isRemoteTransportOrCertError(err)) {
+      if (!warnedRemoteFallback) {
+        warnedRemoteFallback = true;
+        console.warn('[WORD BATTLE] Remote store write failed, falling back to local store:', (err as Error).message);
+      }
+      await sqliteFallback.setJson(key, value, ttlSeconds);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function kvDelete(key: string): Promise<void> {
-  return getAdapter().deleteKey(key);
+  const adapter = getAdapter();
+  try {
+    await adapter.deleteKey(key);
+  } catch (err) {
+    if (adapter.kind !== 'sqlite_kv' && isRemoteTransportOrCertError(err)) {
+      await sqliteFallback.deleteKey(key);
+      return;
+    }
+    throw err;
+  }
+}
+
+export interface RemoteProfileRecord {
+  userId: string;
+  displayName: string;
+  avatar: string;
+  locationLabel: string;
+  updatedAt: string;
+}
+
+export async function pushRemoteProfile(profile: {
+  userId: string;
+  displayName: string;
+  avatar: string;
+  locationLabel: string;
+}): Promise<void> {
+  try {
+    const record: RemoteProfileRecord = {
+      userId: profile.userId,
+      displayName: profile.displayName,
+      avatar: profile.avatar,
+      locationLabel: profile.locationLabel,
+      updatedAt: new Date().toISOString(),
+    };
+    await kvSet(`wb:profile:${profile.userId}`, record);
+  } catch {
+    // Non-fatal profile remote cache write
+  }
+}
+
+export async function pullRemoteProfile(userId: string): Promise<RemoteProfileRecord | null> {
+  try {
+    const remote = await kvGet<RemoteProfileRecord>(`wb:profile:${userId}`);
+    if (!remote || !remote.displayName) return null;
+    db.prepare('UPDATE profiles SET display_name = ?, avatar = ?, location_label = ? WHERE id = ?').run(
+      remote.displayName,
+      remote.avatar || 'cartographer',
+      remote.locationLabel || 'Global 🌍',
+      userId
+    );
+    return remote;
+  } catch {
+    return null;
+  }
 }
 
 async function updateLiveRoomsIndex(entry: LiveRoomListing | null, removeCode?: string): Promise<void> {

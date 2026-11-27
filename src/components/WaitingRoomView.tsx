@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, LogOut, Play, Share2 } from 'lucide-react';
+import type { RoomChatMessage, RoomRelationshipSnapshot } from '../../shared/social';
 import type { PublicRoomState } from '../../shared/types';
+import { InGameSocialPanel } from './InGameSocialPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface WaitingRoomViewProps {
@@ -8,9 +10,24 @@ interface WaitingRoomViewProps {
   currentUserId: string;
   onStartMatch: () => void;
   onLeave: () => void;
+  fetchRoomRelationship: (roomCode: string) => Promise<RoomRelationshipSnapshot | null>;
+  fetchRoomChat: (roomCode: string) => Promise<RoomChatMessage[]>;
+  sendRoomChat: (roomCode: string, text: string, kind?: 'text' | 'emote') => Promise<RoomChatMessage[]>;
+  onSendFriendRequest: (query: string) => Promise<unknown>;
+  onSendCoupleRequest: (friendUserId: string, metDate: string, coupleName?: string) => Promise<unknown>;
 }
 
-export function WaitingRoomView({ room, currentUserId, onStartMatch, onLeave }: WaitingRoomViewProps) {
+export function WaitingRoomView({
+  room,
+  currentUserId,
+  onStartMatch,
+  onLeave,
+  fetchRoomRelationship,
+  fetchRoomChat,
+  sendRoomChat,
+  onSendFriendRequest,
+  onSendCoupleRequest,
+}: WaitingRoomViewProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -139,6 +156,20 @@ export function WaitingRoomView({ room, currentUserId, onStartMatch, onLeave }: 
               </div>
             </div>
           )}
+        </div>
+
+        <div className="mt-5">
+          <InGameSocialPanel
+            roomCode={room.roomCode}
+            currentUserId={currentUserId}
+            partnerCount={room.players.length}
+            scoreSignature={room.players.map((p) => p.score).join(':')}
+            fetchRoomRelationship={fetchRoomRelationship}
+            fetchRoomChat={fetchRoomChat}
+            sendRoomChat={sendRoomChat}
+            onSendFriendRequest={onSendFriendRequest}
+            onSendCoupleRequest={onSendCoupleRequest}
+          />
         </div>
 
         {/* Match Start Control */}

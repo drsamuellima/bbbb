@@ -24,8 +24,10 @@ import {
   type CoupleRoomConfig,
   type PublicCoupleRoomState,
 } from '../../shared/coupleGames';
+import type { RoomChatMessage, RoomRelationshipSnapshot } from '../../shared/social';
 import type { SocketStatus } from '../hooks/useGameSocket';
 import { soundEngine } from '../utils/sound';
+import { InGameSocialPanel } from './InGameSocialPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PromptSyncBoards } from './couple-games/PromptSyncBoards';
 import { SpectrumAndClueBoards } from './couple-games/SpectrumAndClueBoards';
@@ -48,6 +50,11 @@ interface CoupleRoomViewProps {
   onRematch: () => void;
   onSwitchGame: (gameId: CoupleGameId, totalRounds?: number) => void;
   onLeave: () => void;
+  fetchRoomRelationship: (roomCode: string) => Promise<RoomRelationshipSnapshot | null>;
+  fetchRoomChat: (roomCode: string) => Promise<RoomChatMessage[]>;
+  sendRoomChat: (roomCode: string, text: string, kind?: 'text' | 'emote') => Promise<RoomChatMessage[]>;
+  onSendFriendRequest: (query: string) => Promise<unknown>;
+  onSendCoupleRequest: (friendUserId: string, metDate: string, coupleName?: string) => Promise<unknown>;
 }
 
 const REACTION_EMOJIS = ['❤️', '🔥', '😂', '👏', '✨'];
@@ -67,6 +74,11 @@ export function CoupleRoomView({
   onRematch,
   onSwitchGame,
   onLeave,
+  fetchRoomRelationship,
+  fetchRoomChat,
+  sendRoomChat,
+  onSendFriendRequest,
+  onSendCoupleRequest,
 }: CoupleRoomViewProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -240,6 +252,20 @@ export function CoupleRoomView({
             )}
           </div>
 
+          <div className="mt-5">
+            <InGameSocialPanel
+              roomCode={room.roomCode}
+              currentUserId={currentUserId}
+              partnerCount={room.players.length}
+              scoreSignature={room.players.map((p) => p.score).join(':')}
+              fetchRoomRelationship={fetchRoomRelationship}
+              fetchRoomChat={fetchRoomChat}
+              sendRoomChat={sendRoomChat}
+              onSendFriendRequest={onSendFriendRequest}
+              onSendCoupleRequest={onSendCoupleRequest}
+            />
+          </div>
+
           {isHost && def && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-[#FAFAFB] p-4">
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -380,6 +406,20 @@ export function CoupleRoomView({
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="mt-5">
+            <InGameSocialPanel
+              roomCode={room.roomCode}
+              currentUserId={currentUserId}
+              partnerCount={room.players.length}
+              scoreSignature={room.players.map((p) => p.score).join(':')}
+              fetchRoomRelationship={fetchRoomRelationship}
+              fetchRoomChat={fetchRoomChat}
+              sendRoomChat={sendRoomChat}
+              onSendFriendRequest={onSendFriendRequest}
+              onSendCoupleRequest={onSendCoupleRequest}
+            />
           </div>
 
           {summary && summary.rounds.length > 0 && (
@@ -552,6 +592,20 @@ export function CoupleRoomView({
           </div>
         ))}
       </div>
+
+      {/* Live Social Bar: Couple Pool + Quick Friend/Couple + In-Game Chat */}
+      <InGameSocialPanel
+        roomCode={room.roomCode}
+        currentUserId={currentUserId}
+        partnerCount={room.players.length}
+        scoreSignature={room.players.map((p) => p.score).join(':')}
+        fetchRoomRelationship={fetchRoomRelationship}
+        fetchRoomChat={fetchRoomChat}
+        sendRoomChat={sendRoomChat}
+        onSendFriendRequest={onSendFriendRequest}
+        onSendCoupleRequest={onSendCoupleRequest}
+        onExternalEmote={onSendReaction}
+      />
 
       {/* Floating Partner Reaction */}
       {visibleReaction && (

@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { ensureCuratedWordBankSeeded } from './server/db.ts';
 import { createExpressApp } from './server/app.ts';
 import { pushCoupleRoom, pushWordBattleRoom } from './server/remoteStore.ts';
+import { syncCouplePointsDelta } from './server/socialEngine.ts';
 import { CURATED_CATEGORIES } from './server/wordBank.ts';
 import {
   answerMcq,
@@ -235,6 +236,7 @@ wss.on('connection', (ws) => {
 
       if (meta.roomType === 'couple_game') {
         await withCoupleLock(code, async () => {
+          const beforeState = getPublicCoupleRoomState(code, userId);
           switch (msg.type) {
             case 'couple_update_config':
               updateCoupleConfig(code, userId, msg.config, msg.totalRounds);
@@ -262,6 +264,15 @@ wss.on('connection', (ws) => {
               break;
             default:
               throw new Error('Unsupported couple game action.');
+          }
+          const afterState = getPublicCoupleRoomState(code, userId);
+          if (beforeState && afterState) {
+            await syncCouplePointsDelta(
+              beforeState.players,
+              afterState.players,
+              afterState.gameTitle,
+              code
+            );
           }
           broadcastCoupleRoomState(code);
           void pushCoupleRoom(code);
@@ -313,6 +324,12 @@ wss.on('connection', (ws) => {
         }
 
         if (after) {
+          if (before) {
+            const gameTitle = after.settings.categoryLabel
+              ? `WORD BATTLE · ${after.settings.categoryLabel}`
+              : 'WORD BATTLE';
+            await syncCouplePointsDelta(before.players, after.players, gameTitle, code);
+          }
           broadcastRoomState(code, after, prevTurnPlayer);
           void pushWordBattleRoom(code);
         }

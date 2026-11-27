@@ -1,24 +1,38 @@
 import { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Check, PlusCircle, RotateCcw, Share2, Swords, Trophy } from 'lucide-react';
+import type { RoomChatMessage, RoomRelationshipSnapshot } from '../../shared/social';
 import type { PublicRoomState } from '../../shared/types';
 import { soundEngine } from '../utils/sound';
+import { InGameSocialPanel } from './InGameSocialPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface MatchResultsViewProps {
   room: PublicRoomState;
+  currentUserId: string;
   onRematch: () => void;
   onSuddenDeathTiebreaker: () => void;
   onCreateNewRoom: () => void;
   onBackToHome: () => void;
+  fetchRoomRelationship: (roomCode: string) => Promise<RoomRelationshipSnapshot | null>;
+  fetchRoomChat: (roomCode: string) => Promise<RoomChatMessage[]>;
+  sendRoomChat: (roomCode: string, text: string, kind?: 'text' | 'emote') => Promise<RoomChatMessage[]>;
+  onSendFriendRequest: (query: string) => Promise<unknown>;
+  onSendCoupleRequest: (friendUserId: string, metDate: string, coupleName?: string) => Promise<unknown>;
 }
 
 export function MatchResultsView({
   room,
+  currentUserId,
   onRematch,
   onSuddenDeathTiebreaker,
   onCreateNewRoom,
   onBackToHome,
+  fetchRoomRelationship,
+  fetchRoomChat,
+  sendRoomChat,
+  onSendFriendRequest,
+  onSendCoupleRequest,
 }: MatchResultsViewProps) {
   const [shared, setShared] = useState(false);
   const summary = room.matchSummary;
@@ -121,6 +135,20 @@ export function MatchResultsView({
               </div>
             );
           })}
+        </div>
+
+        <div className="mt-5">
+          <InGameSocialPanel
+            roomCode={room.roomCode}
+            currentUserId={currentUserId}
+            partnerCount={room.players.length}
+            scoreSignature={room.players.map((p) => p.score).join(':')}
+            fetchRoomRelationship={fetchRoomRelationship}
+            fetchRoomChat={fetchRoomChat}
+            sendRoomChat={sendRoomChat}
+            onSendFriendRequest={onSendFriendRequest}
+            onSendCoupleRequest={onSendCoupleRequest}
+          />
         </div>
 
         {/* Category Breakdown */}

@@ -1,12 +1,23 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Save, Trophy, UserCircle2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Link2, Save, Trophy, UserCircle2 } from 'lucide-react';
+import type { CoupleRelationshipProfile, CoupleRequestItem, FriendInfo } from '../../shared/social';
 import type { MatchHistoryItem, PlayerCareerStats, PlayerProfile } from '../../shared/types';
 import { readJsonOrThrow } from '../utils/http';
+import { CoupleProfileCard } from './CoupleProfileCard';
 import { ProfileCustomizer } from './ProfileCustomizer';
 
 interface StatsAndHistoryViewProps {
   authFetch: (url: string, init?: RequestInit) => Promise<Response>;
   friendCode?: string;
+  coupleProfile: CoupleRelationshipProfile | null;
+  incomingCoupleRequests?: CoupleRequestItem[];
+  outgoingCoupleRequests?: CoupleRequestItem[];
+  friends?: FriendInfo[];
+  onRespondCoupleRequest: (requestId: string, accept: boolean) => Promise<unknown>;
+  onSendCoupleRequest: (friendUserId: string, metDate: string, coupleName?: string) => Promise<unknown>;
+  onUpdateCoupleDetails: (patch: { metDate?: string; coupleName?: string }) => Promise<unknown>;
+  onUnlinkCouple: () => Promise<void>;
+  onOpenFriends: () => void;
   onUpdateProfile: (updates: Partial<PlayerProfile>) => Promise<PlayerProfile>;
   onBack: () => void;
 }
@@ -14,6 +25,15 @@ interface StatsAndHistoryViewProps {
 export function StatsAndHistoryView({
   authFetch,
   friendCode,
+  coupleProfile,
+  incomingCoupleRequests = [],
+  outgoingCoupleRequests = [],
+  friends = [],
+  onRespondCoupleRequest,
+  onSendCoupleRequest,
+  onUpdateCoupleDetails,
+  onUnlinkCouple,
+  onOpenFriends,
   onUpdateProfile,
   onBack,
 }: StatsAndHistoryViewProps) {
@@ -29,6 +49,7 @@ export function StatsAndHistoryView({
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -98,22 +119,47 @@ export function StatsAndHistoryView({
     }
   }
 
+  async function handleCopyLink() {
+    if (!friendCode) return;
+    const url = `${window.location.origin}/?addFriend=${friendCode}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Ignore
+    }
+  }
+
   return (
-    <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-8">
+    <main className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 sm:py-8">
       <button
         type="button"
         onClick={onBack}
-        className="mb-5 flex min-h-[40px] items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"
+        className="flex min-h-[40px] items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"
       >
         <ArrowLeft className="h-4 w-4" /> Back to Home
       </button>
 
+      {/* Couple Profile Card at Top */}
+      <CoupleProfileCard
+        coupleProfile={coupleProfile}
+        incomingRequests={incomingCoupleRequests}
+        outgoingRequests={outgoingCoupleRequests}
+        friends={friends}
+        onRespondCoupleRequest={onRespondCoupleRequest}
+        onSendCoupleRequest={onSendCoupleRequest}
+        onUpdateCoupleDetails={onUpdateCoupleDetails}
+        onUnlinkCouple={onUnlinkCouple}
+        onOpenFriends={onOpenFriends}
+      />
+
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Profile Setup (First on mobile for quick username creation & editing) */}
-        <div className="lg:order-2 lg:col-span-5 space-y-5">
+        <div className="space-y-5 lg:order-2 lg:col-span-5">
           <form
             onSubmit={handleSaveProfile}
-            className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6 space-y-5"
+            className="space-y-5 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
@@ -124,21 +170,31 @@ export function StatsAndHistoryView({
             </div>
 
             {friendCode && (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3.5 py-2.5">
                 <div>
                   <span className="block text-[11px] font-semibold text-slate-500">Your Friend Code</span>
                   <span className="font-mono text-base font-extrabold tracking-wider text-slate-900">
                     {friendCode}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-[#FF4E1A] hover:text-[#FF4E1A]"
-                >
-                  {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedCode ? 'Copied' : 'Copy'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-[#FF4E1A] hover:text-[#FF4E1A]"
+                  >
+                    {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedCode ? 'Copied' : 'Code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className="flex min-h-[36px] items-center gap-1 rounded-xl border border-[#FF4E1A]/30 bg-[#FFF3EE] px-3 text-xs font-bold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+                  >
+                    {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Link2 className="h-3.5 w-3.5" />}
+                    {copiedLink ? 'Link Copied' : 'Share Link'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -173,7 +229,7 @@ export function StatsAndHistoryView({
         </div>
 
         {/* Career Stats & Match History */}
-        <div className="lg:order-1 space-y-6 lg:col-span-7">
+        <div className="space-y-6 lg:order-1 lg:col-span-7">
           <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
@@ -235,7 +291,7 @@ export function StatsAndHistoryView({
                   <li key={m.id} className="py-3 text-sm">
                     <div className="flex items-center justify-between font-bold text-slate-900">
                       <span>{m.players.map((p) => `${p.displayName} (${p.locationLabel})`).join(' vs ')}</span>
-                      <span className="font-mono tabular-nums text-[#FF4E1A]">
+                      <span className="font-mono text-[#FF4E1A] tabular-nums">
                         {m.players.map((p) => p.score).join(' – ')}
                       </span>
                     </div>

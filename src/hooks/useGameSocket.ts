@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoupleGameId, CoupleRoomConfig, PublicCoupleRoomState } from '../../shared/coupleGames';
 import type {
+  CoupleRelationshipProfile,
   DirectChatMessage,
+  DirectChatThreadResponse,
   FriendDashboardState,
   LiveRoomListing,
   PartyJoinRequest,
   PartyLobbyState,
+  PlayerSearchResult,
+  RoomChatMessage,
+  RoomRelationshipSnapshot,
 } from '../../shared/social';
 import type {
   ClientWsMessage,
@@ -73,6 +78,7 @@ export function useWordBattle() {
   const prevTurnPlayerIdRef = useRef<string | null>(null);
   const handledJoinReqIdsRef = useRef<Set<string>>(new Set());
   const handledLaunchedLobbyRef = useRef<Set<string>>(new Set());
+  const handledChatInviteIdsRef = useRef<Set<string>>(new Set());
   const partyLobbyCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -615,10 +621,35 @@ export function useWordBattle() {
           }
         }
       }
+
+      // If any in-chat game invite was accepted by a friend, pull both straight into the match
+      for (const evt of data.acceptedChatInvites ?? []) {
+        if (!handledChatInviteIdsRef.current.has(evt.inviteId)) {
+          handledChatInviteIdsRef.current.add(evt.inviteId);
+          if (activeRoomCodeRef.current !== evt.roomCode) {
+            soundEngine.playTurnAlert();
+            showToast('success', `${evt.partnerName} accepted ${evt.gameTitle}! Joining match...`);
+            void joinExistingRoom(evt.roomCode);
+          }
+        }
+      }
     } catch {
       // Ignore transient friend state polling errors
     }
   }, [authFetch, openPartyLobbyByCode, showToast]);
+
+  const searchPlayers = useCallback(
+    async (query: string): Promise<PlayerSearchResult[]> => {
+      await ensureSession();
+      const res = await authFetch(`/api/friends/search?q=${encodeURIComponent(query)}`);
+      const data = await readJsonOrThrow<{ results: PlayerSearchResult[] }>(
+        res,
+        'Could not search players'
+      );
+      return data.results ?? [];
+    },
+    [authFetch, ensureSession]
+  );
 
   const sendFriendRequest = useCallback(
     async (query: string) => {
@@ -641,6 +672,18 @@ export function useWordBattle() {
       return data;
     },
     [authFetch, ensureSession, refreshFriendState, showToast]
+  );
+
+  const cancelFriendRequest = useCallback(
+    async (requestId: string) => {
+      const res = await authFetch(`/api/friends/request/${encodeURIComponent(requestId)}`, {
+        method: 'DELETE',
+      });
+      await readJsonOrThrow<{ ok: boolean }>(res, 'Could not cancel friend request');
+      showToast('info', 'Friend request cancelled.');
+      await refreshFriendState();
+    },
+    [authFetch, refreshFriendState, showToast]
   );
 
   const respondFriendRequest = useCallback(
@@ -676,24 +719,44 @@ export function useWordBattle() {
   );
 
   const fetchFriendChat = useCallback(
-    async (friendUserId: string): Promise<DirectChatMessage[]> => {
+    async (friendUserId: string): Promise<DirectChatThreadResponse> => {
       await ensureSession();
       const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/chat`);
-      const data = await readJsonOrThrow<{ messages: DirectChatMessage[] }>(
+      const data = await readJsonOrThrow<DirectChatThreadResponse>(
         res,
         'Could not load chat messages'
       );
-      return data.messages ?? [];
+      return {
+        messages: data.messages ?? [],
+        partnerTyping: Boolean(data.partnerTyping),
+        partnerLastSeenAt: data.partnerLastSeenAt ?? null,
+      };
     },
     [authFetch, ensureSession]
   );
 
   const sendFriendChat = useCallback(
-    async (friendUserId: string, text: string): Promise<DirectChatMessage[]> => {
+    async (
+      friendUserId: string,
+      payload:
+        | string
+        | {
+            text?: string;
+            kind?: 'text' | 'game_invite' | 'nudge' | 'milestone';
+            gameInvite?: {
+              kind: 'word_battle' | 'couple_game';
+              coupleGameId?: CoupleGameId;
+              totalRounds?: number;
+              categoryLabel?: string;
+              difficulty?: string;
+            };
+          }
+    ): Promise<DirectChatMessage[]> => {
       await ensureSession();
+      const body = typeof payload === 'string' ? { text: payload } : payload;
       const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/chat`, {
         method: 'POST',
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(body),
       });
       const data = await readJsonOrThrow<{ messages: DirectChatMessage[] }>(
         res,
@@ -702,6 +765,186 @@ export function useWordBattle() {
       return data.messages ?? [];
     },
     [authFetch, ensureSession]
+  );
+
+  const reactFriendChat = useCallback(
+    async (friendUserId: string, messageId: string, emoji: string): Promise<DirectChatMessage[]> => {
+      await ensureSession();
+      const res = await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/chat/react`, {
+        method: 'POST',
+        body: JSON.stringify({ messageId, emoji }),
+      });
+      const data = await readJsonOrThrow<{ messages: DirectChatMessage[] }>(
+        res,
+        'Could not react to message'
+      );
+      return data.messages ?? [];
+    },
+    [authFetch, ensureSession]
+  );
+
+  const pingFriendTyping = useCallback(
+    async (friendUserId: string) => {
+      if (!sessionRef.current) return;
+      await authFetch(`/api/friends/${encodeURIComponent(friendUserId)}/typing`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    },
+    [authFetch]
+  );
+
+  const respondChatGameInvite = useCallback(
+    async (friendUserId: string, inviteId: string, accept: boolean) => {
+      const activeSession = await ensureSession();
+      const res = await authFetch(
+        `/api/friends/${encodeURIComponent(friendUserId)}/chat/invite-respond`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ inviteId, accept }),
+        }
+      );
+      const data = await readJsonOrThrow<{
+        messages: DirectChatMessage[];
+        accepted: boolean;
+        kind?: 'word_battle' | 'couple_game';
+        roomCode?: string;
+        room?: PublicRoomState;
+        coupleRoom?: PublicCoupleRoomState;
+      }>(res, 'Could not respond to game invite');
+
+      handledChatInviteIdsRef.current.add(inviteId);
+
+      if (data.accepted && data.roomCode) {
+        setPartyLobby(null);
+        if (data.kind === 'couple_game' && data.coupleRoom) {
+          setRoom(null);
+          setCoupleRoom(data.coupleRoom);
+          connectToRoomSocket(data.roomCode, activeSession.sessionToken, 'couple_game');
+        } else if (data.kind === 'word_battle' && data.room) {
+          setCoupleRoom(null);
+          applyRoomState(data.room);
+          connectToRoomSocket(data.roomCode, activeSession.sessionToken, 'word_battle');
+        } else {
+          await joinExistingRoom(data.roomCode);
+        }
+        soundEngine.playTurnAlert();
+        showToast('success', `Game started! Joining Room ${data.roomCode}...`);
+      }
+
+      return data;
+    },
+    [applyRoomState, authFetch, connectToRoomSocket, ensureSession, joinExistingRoom, showToast]
+  );
+
+  // --- Couples Profile Actions ---
+
+  const sendCoupleRequest = useCallback(
+    async (friendUserId: string, metDate: string, coupleName?: string) => {
+      await ensureSession();
+      const res = await authFetch('/api/couple/request', {
+        method: 'POST',
+        body: JSON.stringify({ friendUserId, metDate, coupleName }),
+      });
+      const data = await readJsonOrThrow<{
+        status: 'requested' | 'linked';
+        coupleProfile?: CoupleRelationshipProfile;
+      }>(res, 'Could not send couple request');
+      showToast(
+        'success',
+        data.status === 'linked'
+          ? 'Couple Profile linked! Your points now pool together.'
+          : 'Couple request sent!'
+      );
+      await refreshFriendState();
+      return data;
+    },
+    [authFetch, ensureSession, refreshFriendState, showToast]
+  );
+
+  const respondCoupleRequest = useCallback(
+    async (requestId: string, accept: boolean) => {
+      const res = await authFetch('/api/couple/respond', {
+        method: 'POST',
+        body: JSON.stringify({ requestId, accept }),
+      });
+      const data = await readJsonOrThrow<{
+        accepted: boolean;
+        coupleProfile: CoupleRelationshipProfile | null;
+        partnerName: string;
+      }>(res, 'Could not respond to couple request');
+      showToast(
+        data.accepted ? 'success' : 'info',
+        data.accepted
+          ? `Linked as a couple with ${data.partnerName}! Shared points are active.`
+          : `Declined couple request from ${data.partnerName}.`
+      );
+      await refreshFriendState();
+      return data;
+    },
+    [authFetch, refreshFriendState, showToast]
+  );
+
+  const updateCoupleDetails = useCallback(
+    async (patch: { metDate?: string; coupleName?: string }) => {
+      const res = await authFetch('/api/couple', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      const data = await readJsonOrThrow<{ coupleProfile: CoupleRelationshipProfile }>(
+        res,
+        'Could not update couple details'
+      );
+      showToast('success', 'Couple Profile updated.');
+      await refreshFriendState();
+      return data.coupleProfile;
+    },
+    [authFetch, refreshFriendState, showToast]
+  );
+
+  const unlinkCouple = useCallback(async () => {
+    const res = await authFetch('/api/couple', { method: 'DELETE' });
+    await readJsonOrThrow<{ ok: boolean }>(res, 'Could not unlink couple profile');
+    showToast('info', 'Couple Profile unlinked.');
+    await refreshFriendState();
+  }, [authFetch, refreshFriendState, showToast]);
+
+  // --- In-Game Room Chat & Relationship Helpers ---
+
+  const fetchRoomChat = useCallback(
+    async (roomCode: string): Promise<RoomChatMessage[]> => {
+      if (!sessionRef.current) return [];
+      const res = await authFetch(`/api/rooms/${encodeURIComponent(roomCode)}/chat`);
+      if (!res.ok) return [];
+      const data = await readJsonOrThrow<{ messages: RoomChatMessage[] }>(res);
+      return data.messages ?? [];
+    },
+    [authFetch]
+  );
+
+  const sendRoomChat = useCallback(
+    async (roomCode: string, text: string, kind: 'text' | 'emote' = 'text'): Promise<RoomChatMessage[]> => {
+      await ensureSession();
+      const res = await authFetch(`/api/rooms/${encodeURIComponent(roomCode)}/chat`, {
+        method: 'POST',
+        body: JSON.stringify({ text, kind }),
+      });
+      const data = await readJsonOrThrow<{ messages: RoomChatMessage[] }>(
+        res,
+        'Could not send room message'
+      );
+      return data.messages ?? [];
+    },
+    [authFetch, ensureSession]
+  );
+
+  const fetchRoomRelationship = useCallback(
+    async (roomCode: string): Promise<RoomRelationshipSnapshot | null> => {
+      if (!sessionRef.current) return null;
+      const res = await authFetch(`/api/rooms/${encodeURIComponent(roomCode)}/relationship`);
+      if (!res.ok) return null;
+      return readJsonOrThrow<RoomRelationshipSnapshot>(res);
+    },
+    [authFetch]
   );
 
   const requestJoinFriend = useCallback(
@@ -926,11 +1169,23 @@ export function useWordBattle() {
     sendAction,
     refreshLiveRooms,
     refreshFriendState,
+    searchPlayers,
     sendFriendRequest,
+    cancelFriendRequest,
     respondFriendRequest,
     removeFriend,
     fetchFriendChat,
     sendFriendChat,
+    reactFriendChat,
+    pingFriendTyping,
+    respondChatGameInvite,
+    sendCoupleRequest,
+    respondCoupleRequest,
+    updateCoupleDetails,
+    unlinkCouple,
+    fetchRoomChat,
+    sendRoomChat,
+    fetchRoomRelationship,
     requestJoinFriend,
     respondJoinRequest,
     updatePartyLobby,

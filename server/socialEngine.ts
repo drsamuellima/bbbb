@@ -1,14 +1,28 @@
 import crypto from 'node:crypto';
-import { COUPLE_GAMES_CATALOG, type CoupleGameId, type CoupleRoomConfig, type PublicCoupleRoomState } from '../shared/coupleGames.ts';
+import {
+  COUPLE_GAMES_CATALOG,
+  type CoupleGameId,
+  type CoupleRoomConfig,
+  type PublicCoupleRoomState,
+} from '../shared/coupleGames.ts';
 import type {
+  AcceptedChatInviteEvent,
   ActivityStatus,
+  ChatGameInvitePayload,
+  CoupleRelationshipProfile,
+  CoupleRequestItem,
   DirectChatMessage,
+  DirectChatThreadResponse,
   FriendDashboardState,
   FriendInfo,
   FriendRequestItem,
   LiveRoomListing,
+  OutgoingFriendRequestItem,
   PartyJoinRequest,
   PartyLobbyState,
+  PlayerSearchResult,
+  RoomChatMessage,
+  RoomRelationshipSnapshot,
   UserPresenceRecord,
 } from '../shared/social.ts';
 import type { PlayerProfile, PublicRoomState, RoomSettings } from '../shared/types.ts';
@@ -27,6 +41,7 @@ import {
   startMatch,
 } from './gameEngine.ts';
 import {
+  kvDelete,
   kvGet,
   kvSet,
   pullCoupleRoom,
@@ -49,6 +64,15 @@ interface StoredFriendRequests {
   incoming: FriendRequestItem[];
 }
 
+interface StoredOutgoingFriendRequests {
+  outgoing: OutgoingFriendRequestItem[];
+}
+
+interface StoredCoupleRequests {
+  incoming: CoupleRequestItem[];
+  outgoing: CoupleRequestItem[];
+}
+
 interface StoredJoinRequests {
   incoming: PartyJoinRequest[];
   outgoing: PartyJoinRequest[];
@@ -61,6 +85,7 @@ const ONLINE_WINDOW_MS = 25000;
 const LIVE_ROOM_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 const JOIN_REQ_PENDING_TTL_MS = 10 * 60 * 1000;
 const JOIN_REQ_RESOLVED_TTL_MS = 2 * 60 * 1000;
+const ACCEPTED_CHAT_INVITE_TTL_MS = 90 * 1000;
 
 const socialLocks = new Map<string, Promise<unknown>>();
 const registeredSignatureCache = new Map<string, string>();
@@ -138,6 +163,59 @@ export async function registerProfileDirectory(profile: PlayerProfile, force = f
   });
 }
 
+export async function searchPlayerDirectory(
+  profile: PlayerProfile,
+  queryRaw: string
+): Promise<PlayerSearchResult[]> {
+  await registerProfileDirectory(profile);
+  const query = queryRaw.trim();
+  if (!query) return [];
+
+  const normalizedCode = normalizeFriendCodeInput(query);
+  const lowerQuery = query.toLowerCase();
+
+  const [directory, myFriends, myIncoming, myOutgoing] = await Promise.all([
+    kvGet<DirectoryEntry[]>(DIRECTORY_KEY),
+    kvGet<string[]>(`wb:friends:${profile.userId}`),
+    kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`),
+    kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${profile.userId}`),
+  ]);
+
+  const friendSet = new Set(myFriends ?? []);
+  const incomingSet = new Set((myIncoming?.incoming ?? []).map((r) => r.fromUserId));
+  const outgoingSet = new Set((myOutgoing?.outgoing ?? []).map((r) => r.toUserId));
+
+  const matches = (directory ?? []).filter((entry) => {
+    if (entry.userId === profile.userId) return false;
+    return (
+      entry.friendCode.toUpperCase() === normalizedCode ||
+      entry.friendCode.toUpperCase().includes(query.toUpperCase()) ||
+      entry.displayName.toLowerCase().includes(lowerQuery)
+    );
+  });
+
+  // Sort exact code/name matches first
+  matches.sort((a, b) => {
+    const aExact =
+      a.friendCode.toUpperCase() === normalizedCode || a.displayName.toLowerCase() === lowerQuery ? 1 : 0;
+    const bExact =
+      b.friendCode.toUpperCase() === normalizedCode || b.displayName.toLowerCase() === lowerQuery ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+  });
+
+  return matches.slice(0, 12).map((entry) => ({
+    userId: entry.userId,
+    friendCode: entry.friendCode,
+    displayName: entry.displayName,
+    avatar: entry.avatar,
+    locationLabel: entry.locationLabel,
+    isFriend: friendSet.has(entry.userId),
+    hasIncomingRequest: incomingSet.has(entry.userId),
+    hasOutgoingRequest: outgoingSet.has(entry.userId),
+  }));
+}
+
 export async function listLiveRooms(): Promise<LiveRoomListing[]> {
   const rooms = (await kvGet<LiveRoomListing[]>(LIVE_ROOMS_KEY)) ?? [];
   const nowMs = Date.now();
@@ -146,7 +224,6 @@ export async function listLiveRooms(): Promise<LiveRoomListing[]> {
     return Number.isFinite(updatedMs) && nowMs - updatedMs <= LIVE_ROOM_MAX_AGE_MS;
   });
 
-  // Waiting rooms with an open seat come first, then recently updated active rooms
   return active.sort((a, b) => {
     const aWaiting = a.status === 'waiting' && a.playerCount < 2 ? 1 : 0;
     const bWaiting = b.status === 'waiting' && b.playerCount < 2 ? 1 : 0;
@@ -200,30 +277,57 @@ function pruneJoinRequests(list: PartyJoinRequest[]): PartyJoinRequest[] {
   });
 }
 
+export async function getCoupleProfileForUser(userId: string): Promise<CoupleRelationshipProfile | null> {
+  const coupleId = await kvGet<string>(`wb:couple_of:${userId}`);
+  if (!coupleId) return null;
+  return (await kvGet<CoupleRelationshipProfile>(`wb:couple:${coupleId}`)) ?? null;
+}
+
 export async function getFriendDashboard(profile: PlayerProfile): Promise<FriendDashboardState> {
   await registerProfileDirectory(profile);
 
-  const friendIds = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
-  const friendReqs = (await kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`)) ?? {
-    incoming: [],
-  };
-  const joinReqsRaw = (await kvGet<StoredJoinRequests>(`wb:join_reqs:${profile.userId}`)) ?? {
-    incoming: [],
-    outgoing: [],
-  };
+  const [
+    friendIdsRaw,
+    friendReqsRaw,
+    outgoingFriendReqsRaw,
+    joinReqsRaw,
+    coupleProfile,
+    coupleReqsRaw,
+    acceptedChatInvitesRaw,
+  ] = await Promise.all([
+    kvGet<string[]>(`wb:friends:${profile.userId}`),
+    kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`),
+    kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${profile.userId}`),
+    kvGet<StoredJoinRequests>(`wb:join_reqs:${profile.userId}`),
+    getCoupleProfileForUser(profile.userId),
+    kvGet<StoredCoupleRequests>(`wb:couple_reqs:${profile.userId}`),
+    kvGet<AcceptedChatInviteEvent[]>(`wb:accepted_chat_invites:${profile.userId}`),
+  ]);
 
-  const incomingJoinRequests = pruneJoinRequests(joinReqsRaw.incoming);
-  const outgoingJoinRequests = pruneJoinRequests(joinReqsRaw.outgoing);
+  const friendIds = friendIdsRaw ?? [];
+  const friendReqs = friendReqsRaw ?? { incoming: [] };
+  const outgoingFriendReqs = outgoingFriendReqsRaw ?? { outgoing: [] };
+  const joinReqs = joinReqsRaw ?? { incoming: [], outgoing: [] };
+  const coupleReqs = coupleReqsRaw ?? { incoming: [], outgoing: [] };
+
+  const incomingJoinRequests = pruneJoinRequests(joinReqs.incoming);
+  const outgoingJoinRequests = pruneJoinRequests(joinReqs.outgoing);
 
   if (
-    incomingJoinRequests.length !== joinReqsRaw.incoming.length ||
-    outgoingJoinRequests.length !== joinReqsRaw.outgoing.length
+    incomingJoinRequests.length !== joinReqs.incoming.length ||
+    outgoingJoinRequests.length !== joinReqs.outgoing.length
   ) {
     await kvSet(`wb:join_reqs:${profile.userId}`, {
       incoming: incomingJoinRequests,
       outgoing: outgoingJoinRequests,
     });
   }
+
+  const nowMs = Date.now();
+  const acceptedChatInvites = (acceptedChatInvitesRaw ?? []).filter((evt) => {
+    const ms = Date.parse(evt.acceptedAt);
+    return Number.isFinite(ms) && nowMs - ms <= ACCEPTED_CHAT_INVITE_TTL_MS;
+  });
 
   const directory = friendIds.length > 0 ? ((await kvGet<DirectoryEntry[]>(DIRECTORY_KEY)) ?? []) : [];
   const dirMap = new Map(directory.map((d) => [d.userId, d]));
@@ -232,7 +336,12 @@ export async function getFriendDashboard(profile: PlayerProfile): Promise<Friend
     friendIds.map((fid) => kvGet<UserPresenceRecord>(`wb:presence:${fid}`))
   );
 
-  const nowMs = Date.now();
+  const couplePartnerId = coupleProfile
+    ? coupleProfile.partnerA.userId === profile.userId
+      ? coupleProfile.partnerB.userId
+      : coupleProfile.partnerA.userId
+    : null;
+
   const friends: FriendInfo[] = friendIds.map((fid, idx) => {
     const pres = presences[idx];
     const dir = dirMap.get(fid);
@@ -251,11 +360,14 @@ export async function getFriendDashboard(profile: PlayerProfile): Promise<Friend
       currentGameTitle: isOnline ? pres!.currentGameTitle : null,
       currentRoomCode: isOnline ? pres!.currentRoomCode : null,
       lastSeenAt,
+      isCouplePartner: couplePartnerId === fid,
     };
   });
 
-  // Sort online/playing friends first
   friends.sort((a, b) => {
+    if (Boolean(a.isCouplePartner) !== Boolean(b.isCouplePartner)) {
+      return a.isCouplePartner ? -1 : 1;
+    }
     if (a.online !== b.online) return a.online ? -1 : 1;
     return Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt);
   });
@@ -264,8 +376,13 @@ export async function getFriendDashboard(profile: PlayerProfile): Promise<Friend
     myFriendCode: getFriendCode(profile.userId),
     friends,
     incomingFriendRequests: friendReqs.incoming,
+    outgoingFriendRequests: outgoingFriendReqs.outgoing,
     incomingJoinRequests,
     outgoingJoinRequests,
+    coupleProfile,
+    incomingCoupleRequests: coupleReqs.incoming,
+    outgoingCoupleRequests: coupleReqs.outgoing,
+    acceptedChatInvites,
   };
 }
 
@@ -283,9 +400,7 @@ export async function sendFriendRequest(
   const normalizedCode = normalizeFriendCodeInput(query);
   const lowerQuery = query.toLowerCase();
 
-  let target = directory.find(
-    (entry) => entry.friendCode.toUpperCase() === normalizedCode
-  );
+  let target = directory.find((entry) => entry.friendCode.toUpperCase() === normalizedCode);
   if (!target) {
     target = directory.find((entry) => entry.displayName.trim().toLowerCase() === lowerQuery);
   }
@@ -298,7 +413,7 @@ export async function sendFriendRequest(
   }
 
   if (!target) {
-    throw new Error('Player not found. Ask them to open the app once and share their Friend Code.');
+    throw new Error('Player not found. Ask them to open the app once and share their Friend Link or Code.');
   }
   if (target.userId === profile.userId) {
     throw new Error('You cannot add yourself as a friend.');
@@ -317,38 +432,66 @@ export async function sendFriendRequest(
     const reciprocal = myReqs.incoming.find((r) => r.fromUserId === target!.userId);
     if (reciprocal) {
       myReqs.incoming = myReqs.incoming.filter((r) => r.fromUserId !== target!.userId);
-      await kvSet(`wb:friend_reqs:${profile.userId}`, myReqs);
+      const targetOut = (await kvGet<StoredOutgoingFriendRequests>(
+        `wb:friend_reqs_out:${target!.userId}`
+      )) ?? { outgoing: [] };
+      targetOut.outgoing = targetOut.outgoing.filter((r) => r.toUserId !== profile.userId);
 
       const targetFriends = (await kvGet<string[]>(`wb:friends:${target!.userId}`)) ?? [];
       if (!myFriends.includes(target!.userId)) myFriends.push(target!.userId);
       if (!targetFriends.includes(profile.userId)) targetFriends.push(profile.userId);
       await Promise.all([
+        kvSet(`wb:friend_reqs:${profile.userId}`, myReqs),
+        kvSet(`wb:friend_reqs_out:${target!.userId}`, targetOut),
         kvSet(`wb:friends:${profile.userId}`, myFriends),
         kvSet(`wb:friends:${target!.userId}`, targetFriends),
       ]);
       return { status: 'auto_accepted' as const, targetName: target!.displayName };
     }
 
-    const targetReqs = (await kvGet<StoredFriendRequests>(`wb:friend_reqs:${target!.userId}`)) ?? {
-      incoming: [],
-    };
+    const [targetReqsRaw, myOutgoingRaw] = await Promise.all([
+      kvGet<StoredFriendRequests>(`wb:friend_reqs:${target!.userId}`),
+      kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${profile.userId}`),
+    ]);
+    const targetReqs = targetReqsRaw ?? { incoming: [] };
+    const myOutgoing = myOutgoingRaw ?? { outgoing: [] };
+
     const alreadyPending = targetReqs.incoming.some((r) => r.fromUserId === profile.userId);
     if (alreadyPending) {
       throw new Error(`Friend request already sent to ${target!.displayName}.`);
     }
 
+    const requestId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
     const reqItem: FriendRequestItem = {
-      id: crypto.randomUUID(),
+      id: requestId,
       fromUserId: profile.userId,
       fromFriendCode: getFriendCode(profile.userId),
       fromDisplayName: profile.displayName,
       fromAvatar: profile.avatar,
       fromLocationLabel: profile.locationLabel,
       toUserId: target!.userId,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
+
+    const outItem: OutgoingFriendRequestItem = {
+      id: requestId,
+      toUserId: target!.userId,
+      toFriendCode: target!.friendCode,
+      toDisplayName: target!.displayName,
+      toAvatar: target!.avatar,
+      toLocationLabel: target!.locationLabel,
+      createdAt: now,
+    };
+
     targetReqs.incoming.unshift(reqItem);
-    await kvSet(`wb:friend_reqs:${target!.userId}`, targetReqs);
+    myOutgoing.outgoing.unshift(outItem);
+
+    await Promise.all([
+      kvSet(`wb:friend_reqs:${target!.userId}`, targetReqs),
+      kvSet(`wb:friend_reqs_out:${profile.userId}`, myOutgoing),
+    ]);
 
     return { status: 'requested' as const, targetName: target!.displayName };
   });
@@ -368,11 +511,20 @@ export async function respondToFriendRequest(
   }
 
   return withSocialLock(`friends:${[profile.userId, found.fromUserId].sort().join(':')}`, async () => {
-    const freshMyReqs = (await kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`)) ?? {
-      incoming: [],
-    };
+    const [freshMyReqsRaw, senderOutgoingRaw] = await Promise.all([
+      kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`),
+      kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${found.fromUserId}`),
+    ]);
+    const freshMyReqs = freshMyReqsRaw ?? { incoming: [] };
+    const senderOutgoing = senderOutgoingRaw ?? { outgoing: [] };
+
     freshMyReqs.incoming = freshMyReqs.incoming.filter((r) => r.id !== requestId);
-    await kvSet(`wb:friend_reqs:${profile.userId}`, freshMyReqs);
+    senderOutgoing.outgoing = senderOutgoing.outgoing.filter((r) => r.id !== requestId);
+
+    const tasks: Promise<unknown>[] = [
+      kvSet(`wb:friend_reqs:${profile.userId}`, freshMyReqs),
+      kvSet(`wb:friend_reqs_out:${found.fromUserId}`, senderOutgoing),
+    ];
 
     if (accept) {
       const [myFriends, otherFriends] = await Promise.all([
@@ -383,23 +535,53 @@ export async function respondToFriendRequest(
       const nextOther = otherFriends ?? [];
       if (!nextMine.includes(found.fromUserId)) nextMine.push(found.fromUserId);
       if (!nextOther.includes(profile.userId)) nextOther.push(profile.userId);
-      await Promise.all([
+      tasks.push(
         kvSet(`wb:friends:${profile.userId}`, nextMine),
-        kvSet(`wb:friends:${found.fromUserId}`, nextOther),
-      ]);
+        kvSet(`wb:friends:${found.fromUserId}`, nextOther)
+      );
     }
 
+    await Promise.all(tasks);
     return { accepted: accept, friendName: found.fromDisplayName };
+  });
+}
+
+export async function cancelFriendRequest(profile: PlayerProfile, requestId: string): Promise<void> {
+  const myOutgoing = (await kvGet<StoredOutgoingFriendRequests>(
+    `wb:friend_reqs_out:${profile.userId}`
+  )) ?? { outgoing: [] };
+  const found = myOutgoing.outgoing.find((r) => r.id === requestId);
+  if (!found) {
+    throw new Error('Outgoing friend request not found.');
+  }
+
+  await withSocialLock(`friends:${[profile.userId, found.toUserId].sort().join(':')}`, async () => {
+    const [freshOutgoingRaw, targetIncomingRaw] = await Promise.all([
+      kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${profile.userId}`),
+      kvGet<StoredFriendRequests>(`wb:friend_reqs:${found.toUserId}`),
+    ]);
+    const freshOutgoing = freshOutgoingRaw ?? { outgoing: [] };
+    const targetIncoming = targetIncomingRaw ?? { incoming: [] };
+
+    freshOutgoing.outgoing = freshOutgoing.outgoing.filter((r) => r.id !== requestId);
+    targetIncoming.incoming = targetIncoming.incoming.filter((r) => r.id !== requestId);
+
+    await Promise.all([
+      kvSet(`wb:friend_reqs_out:${profile.userId}`, freshOutgoing),
+      kvSet(`wb:friend_reqs:${found.toUserId}`, targetIncoming),
+    ]);
   });
 }
 
 export async function removeFriend(profile: PlayerProfile, friendUserId: string): Promise<void> {
   await withSocialLock(`friends:${[profile.userId, friendUserId].sort().join(':')}`, async () => {
-    const [myFriends, otherFriends] = await Promise.all([
+    const [myFriends, otherFriends, myCoupleId] = await Promise.all([
       kvGet<string[]>(`wb:friends:${profile.userId}`),
       kvGet<string[]>(`wb:friends:${friendUserId}`),
+      kvGet<string>(`wb:couple_of:${profile.userId}`),
     ]);
-    await Promise.all([
+
+    const tasks: Promise<unknown>[] = [
       kvSet(
         `wb:friends:${profile.userId}`,
         (myFriends ?? []).filter((id) => id !== friendUserId)
@@ -408,9 +590,381 @@ export async function removeFriend(profile: PlayerProfile, friendUserId: string)
         `wb:friends:${friendUserId}`,
         (otherFriends ?? []).filter((id) => id !== profile.userId)
       ),
+    ];
+
+    if (myCoupleId) {
+      const couple = await kvGet<CoupleRelationshipProfile>(`wb:couple:${myCoupleId}`);
+      if (
+        couple &&
+        ((couple.partnerA.userId === profile.userId && couple.partnerB.userId === friendUserId) ||
+          (couple.partnerB.userId === profile.userId && couple.partnerA.userId === friendUserId))
+      ) {
+        tasks.push(
+          kvDelete(`wb:couple_of:${profile.userId}`),
+          kvDelete(`wb:couple_of:${friendUserId}`),
+          kvDelete(`wb:couple:${myCoupleId}`)
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+  });
+}
+
+// --- Couples Relationship System ("Are we a couple?" + "When We Met" + Shared Points Pool) ---
+
+function normalizeMetDate(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    throw new Error('Please choose a valid "When We Met" date (YYYY-MM-DD).');
+  }
+  const parsed = Date.parse(`${trimmed}T00:00:00Z`);
+  if (!Number.isFinite(parsed)) {
+    throw new Error('Invalid date provided.');
+  }
+  // Allow slight timezone cushion (+24h) so users in any timezone can pick today
+  if (parsed > Date.now() + 86400000) {
+    throw new Error('"When We Met" date cannot be in the future.');
+  }
+  return trimmed;
+}
+
+export async function sendCoupleRequest(
+  profile: PlayerProfile,
+  friendUserId: string,
+  metDateRaw: string,
+  coupleNameRaw?: string
+): Promise<{ status: 'requested' | 'linked'; coupleProfile?: CoupleRelationshipProfile }> {
+  const metDate = normalizeMetDate(metDateRaw);
+  const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
+  if (!myFriends.includes(friendUserId)) {
+    throw new Error('Add this player as a friend first before linking as a couple.');
+  }
+
+  const [myCoupleId, targetCoupleId, targetPresence, directory] = await Promise.all([
+    kvGet<string>(`wb:couple_of:${profile.userId}`),
+    kvGet<string>(`wb:couple_of:${friendUserId}`),
+    kvGet<UserPresenceRecord>(`wb:presence:${friendUserId}`),
+    kvGet<DirectoryEntry[]>(DIRECTORY_KEY),
+  ]);
+
+  if (myCoupleId) {
+    throw new Error('You already have an active Couple Profile. Unlink it first to switch.');
+  }
+  if (targetCoupleId) {
+    throw new Error('Your friend already has an active Couple Profile.');
+  }
+
+  const dirEntry = (directory ?? []).find((d) => d.userId === friendUserId);
+  const targetName = targetPresence?.displayName ?? dirEntry?.displayName ?? 'Partner';
+  const targetAvatar = targetPresence?.avatar ?? dirEntry?.avatar ?? 'cartographer';
+  const targetLocation = targetPresence?.locationLabel ?? dirEntry?.locationLabel ?? 'Global 🌍';
+  const defaultCoupleName = `${profile.displayName} & ${targetName}`;
+  const coupleName = (coupleNameRaw ?? '').trim().slice(0, 48) || defaultCoupleName;
+
+  return withSocialLock(`couple_req:${[profile.userId, friendUserId].sort().join(':')}`, async () => {
+    const [myReqsRaw, targetReqsRaw] = await Promise.all([
+      kvGet<StoredCoupleRequests>(`wb:couple_reqs:${profile.userId}`),
+      kvGet<StoredCoupleRequests>(`wb:couple_reqs:${friendUserId}`),
+    ]);
+    const myReqs = myReqsRaw ?? { incoming: [], outgoing: [] };
+    const targetReqs = targetReqsRaw ?? { incoming: [], outgoing: [] };
+
+    // If partner already sent us a couple request, auto-link immediately!
+    const reciprocal = myReqs.incoming.find((r) => r.fromUserId === friendUserId);
+    if (reciprocal) {
+      myReqs.incoming = myReqs.incoming.filter((r) => r.fromUserId !== friendUserId);
+      targetReqs.outgoing = targetReqs.outgoing.filter((r) => r.toUserId !== profile.userId);
+
+      const now = new Date().toISOString();
+      const coupleId = crypto.randomUUID();
+      const coupleProfile: CoupleRelationshipProfile = {
+        coupleId,
+        partnerA: {
+          userId: reciprocal.fromUserId,
+          displayName: targetName,
+          avatar: targetAvatar,
+          locationLabel: targetLocation,
+        },
+        partnerB: {
+          userId: profile.userId,
+          displayName: profile.displayName,
+          avatar: profile.avatar,
+          locationLabel: profile.locationLabel,
+        },
+        metDate: reciprocal.metDate || metDate,
+        coupleName: reciprocal.coupleName || coupleName,
+        combinedPoints: 0,
+        matchesPlayedTogether: 0,
+        coupleStreak: 0,
+        recentContributions: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await Promise.all([
+        kvSet(`wb:couple_reqs:${profile.userId}`, myReqs),
+        kvSet(`wb:couple_reqs:${friendUserId}`, targetReqs),
+        kvSet(`wb:couple:${coupleId}`, coupleProfile),
+        kvSet(`wb:couple_of:${profile.userId}`, coupleId),
+        kvSet(`wb:couple_of:${friendUserId}`, coupleId),
+      ]);
+
+      return { status: 'linked' as const, coupleProfile };
+    }
+
+    if (myReqs.outgoing.some((r) => r.toUserId === friendUserId)) {
+      throw new Error(`Couple invite already sent to ${targetName}.`);
+    }
+
+    const reqItem: CoupleRequestItem = {
+      id: crypto.randomUUID(),
+      fromUserId: profile.userId,
+      fromFriendCode: getFriendCode(profile.userId),
+      fromDisplayName: profile.displayName,
+      fromAvatar: profile.avatar,
+      fromLocationLabel: profile.locationLabel,
+      toUserId: friendUserId,
+      toDisplayName: targetName,
+      metDate,
+      coupleName,
+      createdAt: new Date().toISOString(),
+    };
+
+    myReqs.outgoing.unshift(reqItem);
+    targetReqs.incoming.unshift(reqItem);
+
+    await Promise.all([
+      kvSet(`wb:couple_reqs:${profile.userId}`, myReqs),
+      kvSet(`wb:couple_reqs:${friendUserId}`, targetReqs),
+    ]);
+
+    return { status: 'requested' as const };
+  });
+}
+
+export async function respondToCoupleRequest(
+  profile: PlayerProfile,
+  requestId: string,
+  accept: boolean
+): Promise<{ accepted: boolean; coupleProfile: CoupleRelationshipProfile | null; partnerName: string }> {
+  const initialReqs = (await kvGet<StoredCoupleRequests>(`wb:couple_reqs:${profile.userId}`)) ?? {
+    incoming: [],
+    outgoing: [],
+  };
+  const found = initialReqs.incoming.find((r) => r.id === requestId);
+  if (!found) {
+    throw new Error('Couple request no longer exists.');
+  }
+
+  return withSocialLock(`couple_req:${[profile.userId, found.fromUserId].sort().join(':')}`, async () => {
+    const [myReqsRaw, senderReqsRaw, myCoupleId, senderCoupleId] = await Promise.all([
+      kvGet<StoredCoupleRequests>(`wb:couple_reqs:${profile.userId}`),
+      kvGet<StoredCoupleRequests>(`wb:couple_reqs:${found.fromUserId}`),
+      kvGet<string>(`wb:couple_of:${profile.userId}`),
+      kvGet<string>(`wb:couple_of:${found.fromUserId}`),
+    ]);
+
+    const myReqs = myReqsRaw ?? { incoming: [], outgoing: [] };
+    const senderReqs = senderReqsRaw ?? { incoming: [], outgoing: [] };
+
+    myReqs.incoming = myReqs.incoming.filter((r) => r.id !== requestId);
+    senderReqs.outgoing = senderReqs.outgoing.filter((r) => r.id !== requestId);
+
+    if (!accept) {
+      await Promise.all([
+        kvSet(`wb:couple_reqs:${profile.userId}`, myReqs),
+        kvSet(`wb:couple_reqs:${found.fromUserId}`, senderReqs),
+      ]);
+      return { accepted: false, coupleProfile: null, partnerName: found.fromDisplayName };
+    }
+
+    if (myCoupleId || senderCoupleId) {
+      await Promise.all([
+        kvSet(`wb:couple_reqs:${profile.userId}`, myReqs),
+        kvSet(`wb:couple_reqs:${found.fromUserId}`, senderReqs),
+      ]);
+      throw new Error('One of you is already linked in a Couple Profile.');
+    }
+
+    const now = new Date().toISOString();
+    const coupleId = crypto.randomUUID();
+    const coupleProfile: CoupleRelationshipProfile = {
+      coupleId,
+      partnerA: {
+        userId: found.fromUserId,
+        displayName: found.fromDisplayName,
+        avatar: found.fromAvatar,
+        locationLabel: found.fromLocationLabel,
+      },
+      partnerB: {
+        userId: profile.userId,
+        displayName: profile.displayName,
+        avatar: profile.avatar,
+        locationLabel: profile.locationLabel,
+      },
+      metDate: found.metDate,
+      coupleName: found.coupleName || `${found.fromDisplayName} & ${profile.displayName}`,
+      combinedPoints: 0,
+      matchesPlayedTogether: 0,
+      coupleStreak: 0,
+      recentContributions: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await Promise.all([
+      kvSet(`wb:couple_reqs:${profile.userId}`, myReqs),
+      kvSet(`wb:couple_reqs:${found.fromUserId}`, senderReqs),
+      kvSet(`wb:couple:${coupleId}`, coupleProfile),
+      kvSet(`wb:couple_of:${profile.userId}`, coupleId),
+      kvSet(`wb:couple_of:${found.fromUserId}`, coupleId),
+    ]);
+
+    return { accepted: true, coupleProfile, partnerName: found.fromDisplayName };
+  });
+}
+
+export async function updateCoupleProfileDetails(
+  profile: PlayerProfile,
+  patch: { metDate?: string; coupleName?: string }
+): Promise<CoupleRelationshipProfile> {
+  const coupleId = await kvGet<string>(`wb:couple_of:${profile.userId}`);
+  if (!coupleId) {
+    throw new Error('You do not have an active Couple Profile yet.');
+  }
+
+  return withSocialLock(`couple:${coupleId}`, async () => {
+    const couple = await kvGet<CoupleRelationshipProfile>(`wb:couple:${coupleId}`);
+    if (!couple) {
+      throw new Error('Couple Profile not found.');
+    }
+
+    if (typeof patch.metDate === 'string' && patch.metDate.trim()) {
+      couple.metDate = normalizeMetDate(patch.metDate);
+    }
+    if (typeof patch.coupleName === 'string' && patch.coupleName.trim()) {
+      couple.coupleName = patch.coupleName.trim().slice(0, 48);
+    }
+
+    // Refresh calling partner metadata cleanly
+    if (couple.partnerA.userId === profile.userId) {
+      couple.partnerA.displayName = profile.displayName;
+      couple.partnerA.avatar = profile.avatar;
+      couple.partnerA.locationLabel = profile.locationLabel;
+    } else if (couple.partnerB.userId === profile.userId) {
+      couple.partnerB.displayName = profile.displayName;
+      couple.partnerB.avatar = profile.avatar;
+      couple.partnerB.locationLabel = profile.locationLabel;
+    }
+
+    couple.updatedAt = new Date().toISOString();
+    await kvSet(`wb:couple:${coupleId}`, couple);
+    return couple;
+  });
+}
+
+export async function unlinkCouple(profile: PlayerProfile): Promise<void> {
+  const coupleId = await kvGet<string>(`wb:couple_of:${profile.userId}`);
+  if (!coupleId) return;
+
+  await withSocialLock(`couple:${coupleId}`, async () => {
+    const couple = await kvGet<CoupleRelationshipProfile>(`wb:couple:${coupleId}`);
+    if (!couple) {
+      await kvDelete(`wb:couple_of:${profile.userId}`);
+      return;
+    }
+    await Promise.all([
+      kvDelete(`wb:couple_of:${couple.partnerA.userId}`),
+      kvDelete(`wb:couple_of:${couple.partnerB.userId}`),
+      kvDelete(`wb:couple:${coupleId}`),
+      kvDelete(`wb:couple_rooms:${coupleId}`),
     ]);
   });
 }
+
+/**
+ * Automatically credits BOTH partners' earned points into their shared Couple Profile
+ * whenever they score points together in ANY game (Word Battle or all 15 Couple Games).
+ */
+export async function syncCouplePointsDelta(
+  beforePlayers: Array<{ userId: string; displayName: string; avatar: string; locationLabel: string; score: number }>,
+  afterPlayers: Array<{ userId: string; displayName: string; avatar: string; locationLabel: string; score: number }>,
+  gameTitle: string,
+  roomCode: string
+): Promise<CoupleRelationshipProfile | null> {
+  if (afterPlayers.length < 2) return null;
+
+  const p1After = afterPlayers[0];
+  const p2After = afterPlayers[1];
+  if (!p1After?.userId || !p2After?.userId || p1After.userId === p2After.userId) return null;
+
+  const beforeMap = new Map(beforePlayers.map((p) => [p.userId, p.score]));
+  const p1Delta = Math.max(0, p1After.score - (beforeMap.get(p1After.userId) ?? p1After.score));
+  const p2Delta = Math.max(0, p2After.score - (beforeMap.get(p2After.userId) ?? p2After.score));
+  const totalAdded = p1Delta + p2Delta;
+  if (totalAdded <= 0) return null;
+
+  const [coupleIdA, coupleIdB] = await Promise.all([
+    kvGet<string>(`wb:couple_of:${p1After.userId}`),
+    kvGet<string>(`wb:couple_of:${p2After.userId}`),
+  ]);
+
+  if (!coupleIdA || coupleIdA !== coupleIdB) return null;
+
+  return withSocialLock(`couple:${coupleIdA}`, async () => {
+    const couple = await kvGet<CoupleRelationshipProfile>(`wb:couple:${coupleIdA}`);
+    if (!couple) return null;
+
+    const scoredRooms = (await kvGet<string[]>(`wb:couple_rooms:${coupleIdA}`)) ?? [];
+    const upperCode = roomCode.toUpperCase();
+    const isNewMatchRoom = !scoredRooms.includes(upperCode);
+    if (isNewMatchRoom) {
+      scoredRooms.unshift(upperCode);
+      couple.matchesPlayedTogether += 1;
+      couple.coupleStreak += 1;
+    }
+
+    couple.combinedPoints += totalAdded;
+    couple.updatedAt = new Date().toISOString();
+
+    for (const p of afterPlayers) {
+      if (couple.partnerA.userId === p.userId) {
+        couple.partnerA.displayName = p.displayName;
+        couple.partnerA.avatar = p.avatar;
+        couple.partnerA.locationLabel = p.locationLabel;
+      } else if (couple.partnerB.userId === p.userId) {
+        couple.partnerB.displayName = p.displayName;
+        couple.partnerB.avatar = p.avatar;
+        couple.partnerB.locationLabel = p.locationLabel;
+      }
+    }
+
+    couple.recentContributions = [
+      {
+        id: crypto.randomUUID(),
+        gameTitle,
+        roomCode: upperCode,
+        p1Name: p1After.displayName,
+        p1Points: p1Delta,
+        p2Name: p2After.displayName,
+        p2Points: p2Delta,
+        totalAdded,
+        createdAt: couple.updatedAt,
+      },
+      ...(couple.recentContributions ?? []),
+    ].slice(0, 20);
+
+    await Promise.all([
+      kvSet(`wb:couple:${coupleIdA}`, couple),
+      kvSet(`wb:couple_rooms:${coupleIdA}`, scoredRooms.slice(0, 120)),
+    ]);
+
+    return couple;
+  });
+}
+
+// --- Friend Join Requests & Shared Party Lobby ---
 
 export async function sendPartyJoinRequest(
   profile: PlayerProfile,
@@ -704,7 +1258,6 @@ function ensurePartyPlayerInSqlite(player: {
       now
     );
   } catch {
-    // Fallback if token exists cleanly
     getOrCreateProfile(null);
   }
 
@@ -792,33 +1345,135 @@ export async function launchPartyLobbyGame(
   });
 }
 
+// --- Direct Chat (+ Game Invites, Reactions, Typing Indicator & Seen Status) ---
+
 function getChatKey(userA: string, userB: string): string {
   const [a, b] = [userA, userB].sort();
   return `wb:chat:${a}:${b}`;
 }
 
+async function resolveDirectoryMember(userId: string): Promise<{
+  userId: string;
+  displayName: string;
+  avatar: string;
+  locationLabel: string;
+}> {
+  const [pres, dir] = await Promise.all([
+    kvGet<UserPresenceRecord>(`wb:presence:${userId}`),
+    kvGet<DirectoryEntry[]>(DIRECTORY_KEY),
+  ]);
+  const entry = (dir ?? []).find((d) => d.userId === userId);
+  return {
+    userId,
+    displayName: pres?.displayName ?? entry?.displayName ?? 'Player',
+    avatar: pres?.avatar ?? entry?.avatar ?? 'cartographer',
+    locationLabel: pres?.locationLabel ?? entry?.locationLabel ?? 'Global 🌍',
+  };
+}
+
 export async function getFriendChatMessages(
   profile: PlayerProfile,
   friendUserId: string
-): Promise<DirectChatMessage[]> {
+): Promise<DirectChatThreadResponse> {
   const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
   if (!myFriends.includes(friendUserId)) {
     throw new Error('Add this player as a friend first to chat.');
   }
-  return (await kvGet<DirectChatMessage[]>(getChatKey(profile.userId, friendUserId))) ?? [];
+
+  const key = getChatKey(profile.userId, friendUserId);
+  const nowIso = new Date().toISOString();
+
+  const [messagesRaw, partnerTypingMs, partnerLastSeenAt] = await Promise.all([
+    kvGet<DirectChatMessage[]>(key),
+    kvGet<number>(`wb:typing:${key}:${friendUserId}`),
+    kvGet<string>(`wb:chat_read:${key}:${friendUserId}`),
+    kvSet(`wb:chat_read:${key}:${profile.userId}`, nowIso, 86400),
+  ]);
+
+  const partnerTyping = Boolean(
+    typeof partnerTypingMs === 'number' && Date.now() - partnerTypingMs <= 4500
+  );
+
+  return {
+    messages: messagesRaw ?? [],
+    partnerTyping,
+    partnerLastSeenAt: partnerLastSeenAt ?? null,
+  };
+}
+
+export async function pingFriendTyping(profile: PlayerProfile, friendUserId: string): Promise<void> {
+  const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
+  if (!myFriends.includes(friendUserId)) return;
+  const key = getChatKey(profile.userId, friendUserId);
+  await kvSet(`wb:typing:${key}:${profile.userId}`, Date.now(), 10);
 }
 
 export async function sendFriendChatMessage(
   profile: PlayerProfile,
   friendUserId: string,
-  rawText: string
+  payload: {
+    text?: string;
+    kind?: 'text' | 'game_invite' | 'nudge' | 'milestone';
+    gameInvite?: {
+      kind: 'word_battle' | 'couple_game';
+      coupleGameId?: CoupleGameId;
+      totalRounds?: number;
+      categoryLabel?: string;
+      difficulty?: string;
+    };
+  }
 ): Promise<DirectChatMessage[]> {
   const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
   if (!myFriends.includes(friendUserId)) {
     throw new Error('Add this player as a friend first to chat.');
   }
-  const text = rawText.trim().slice(0, 400);
-  if (!text) {
+
+  const kind = payload.kind ?? 'text';
+  let text = String(payload.text ?? '').trim().slice(0, 400);
+  let gameInvite: ChatGameInvitePayload | undefined;
+
+  if (kind === 'game_invite') {
+    const inv = payload.gameInvite;
+    if (!inv || (inv.kind !== 'word_battle' && inv.kind !== 'couple_game')) {
+      throw new Error('Choose a game to invite your friend to.');
+    }
+    if (inv.kind === 'couple_game') {
+      const def = COUPLE_GAMES_CATALOG.find((g) => g.id === inv.coupleGameId);
+      if (!def) throw new Error('Selected couple game was not found.');
+      const totalRounds =
+        typeof inv.totalRounds === 'number' && inv.totalRounds >= 1 && inv.totalRounds <= 20
+          ? inv.totalRounds
+          : def.defaultRounds;
+      gameInvite = {
+        inviteId: crypto.randomUUID(),
+        kind: 'couple_game',
+        coupleGameId: def.id,
+        gameTitle: def.title,
+        totalRounds,
+        status: 'pending',
+        roomCode: null,
+      };
+      if (!text) text = `Invited you to play ${def.title} (${totalRounds} rounds)`;
+    } else {
+      const totalRounds =
+        typeof inv.totalRounds === 'number' && [3, 5, 10].includes(inv.totalRounds)
+          ? inv.totalRounds
+          : 5;
+      const categoryLabel = (inv.categoryLabel || 'Random').slice(0, 40);
+      const difficulty = (inv.difficulty || 'mixed').slice(0, 20);
+      gameInvite = {
+        inviteId: crypto.randomUUID(),
+        kind: 'word_battle',
+        gameTitle: 'WORD BATTLE',
+        totalRounds,
+        categoryLabel,
+        difficulty,
+        status: 'pending',
+        roomCode: null,
+      };
+      if (!text) text = `Invited you to WORD BATTLE (${categoryLabel}, ${totalRounds} rounds)`;
+    }
+  } else if (!text) {
     throw new Error('Message cannot be empty.');
   }
 
@@ -831,10 +1486,272 @@ export async function sendFriendChatMessage(
       senderName: profile.displayName,
       senderAvatar: profile.avatar,
       text,
+      kind,
+      gameInvite,
+      reactions: {},
       createdAt: new Date().toISOString(),
     };
-    const updated = [...existing, nextMsg].slice(-80);
+    const updated = [...existing, nextMsg].slice(-100);
+    await Promise.all([
+      kvSet(key, updated),
+      kvDelete(`wb:typing:${key}:${profile.userId}`),
+    ]);
+    return updated;
+  });
+}
+
+export async function reactToFriendChatMessage(
+  profile: PlayerProfile,
+  friendUserId: string,
+  messageId: string,
+  emojiRaw: string
+): Promise<DirectChatMessage[]> {
+  const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
+  if (!myFriends.includes(friendUserId)) {
+    throw new Error('Add this player as a friend first.');
+  }
+  const emoji = emojiRaw.trim().slice(0, 8);
+  if (!emoji) throw new Error('Reaction emoji is required.');
+
+  const key = getChatKey(profile.userId, friendUserId);
+  return withSocialLock(`chat:${key}`, async () => {
+    const existing = (await kvGet<DirectChatMessage[]>(key)) ?? [];
+    const updated = existing.map((m) => {
+      if (m.id !== messageId) return m;
+      const reactions = { ...(m.reactions ?? {}) };
+      const users = new Set(reactions[emoji] ?? []);
+      if (users.has(profile.userId)) {
+        users.delete(profile.userId);
+      } else {
+        users.add(profile.userId);
+      }
+      if (users.size === 0) {
+        delete reactions[emoji];
+      } else {
+        reactions[emoji] = Array.from(users);
+      }
+      return { ...m, reactions };
+    });
     await kvSet(key, updated);
     return updated;
   });
+}
+
+export async function respondToChatGameInvite(
+  profile: PlayerProfile,
+  friendUserId: string,
+  inviteId: string,
+  accept: boolean
+): Promise<{
+  messages: DirectChatMessage[];
+  accepted: boolean;
+  kind?: 'word_battle' | 'couple_game';
+  roomCode?: string;
+  room?: PublicRoomState;
+  coupleRoom?: PublicCoupleRoomState;
+}> {
+  const myFriends = (await kvGet<string[]>(`wb:friends:${profile.userId}`)) ?? [];
+  if (!myFriends.includes(friendUserId)) {
+    throw new Error('Friend relationship not found.');
+  }
+
+  const key = getChatKey(profile.userId, friendUserId);
+  return withSocialLock(`chat:${key}`, async () => {
+    const existing = (await kvGet<DirectChatMessage[]>(key)) ?? [];
+    const targetMsg = existing.find((m) => m.gameInvite?.inviteId === inviteId);
+    if (!targetMsg || !targetMsg.gameInvite) {
+      throw new Error('Game invite not found in chat.');
+    }
+    if (targetMsg.senderUserId === profile.userId && accept) {
+      throw new Error('Waiting for your friend to accept the invite.');
+    }
+
+    if (targetMsg.gameInvite.status === 'accepted' && targetMsg.gameInvite.roomCode) {
+      return {
+        messages: existing,
+        accepted: true,
+        kind: targetMsg.gameInvite.kind,
+        roomCode: targetMsg.gameInvite.roomCode,
+      };
+    }
+
+    if (!accept) {
+      const declinedMsgs = existing.map((m) =>
+        m.id === targetMsg.id && m.gameInvite
+          ? { ...m, gameInvite: { ...m.gameInvite, status: 'declined' as const } }
+          : m
+      );
+      await kvSet(key, declinedMsgs);
+      return { messages: declinedMsgs, accepted: false };
+    }
+
+    // Accepted! Launch live match immediately with both players seated & started!
+    const senderInfo = await resolveDirectoryMember(targetMsg.senderUserId);
+    const p1 = ensurePartyPlayerInSqlite(senderInfo);
+    const p2 = ensurePartyPlayerInSqlite(profile);
+    const inv = targetMsg.gameInvite;
+
+    let launchedRoomCode = '';
+    let launchedRoom: PublicRoomState | undefined;
+    let launchedCoupleRoom: PublicCoupleRoomState | undefined;
+
+    if (inv.kind === 'word_battle') {
+      const created = createRoom(p1, {
+        category: inv.categoryLabel || 'Random',
+        categoryLabel: inv.categoryLabel || 'Random',
+        difficulty: (inv.difficulty as RoomSettings['difficulty']) || 'mixed',
+        totalRounds: inv.totalRounds || 5,
+      });
+      joinRoom(p2, created.roomCode);
+      launchedRoom = startMatch(created.roomCode, p1.userId);
+      launchedRoomCode = launchedRoom.roomCode;
+      await pushWordBattleRoom(launchedRoomCode);
+    } else {
+      const gameId = inv.coupleGameId ?? 'would_you_rather';
+      const createdCouple = createCoupleRoom(p1, gameId, inv.totalRounds || 6, {
+        deckTheme: 'mixed',
+        variant: 'tactical',
+      });
+      joinCoupleRoom(p2, createdCouple.roomCode);
+      startCoupleMatch(createdCouple.roomCode, p1.userId);
+      launchedCoupleRoom = getPublicCoupleRoomState(createdCouple.roomCode, profile.userId)!;
+      launchedRoomCode = launchedCoupleRoom.roomCode;
+      await pushCoupleRoom(launchedRoomCode);
+    }
+
+    const updatedMsgs = existing.map((m) =>
+      m.id === targetMsg.id && m.gameInvite
+        ? {
+            ...m,
+            gameInvite: {
+              ...m.gameInvite,
+              status: 'accepted' as const,
+              roomCode: launchedRoomCode,
+            },
+          }
+        : m
+    );
+
+    const senderEvents =
+      (await kvGet<AcceptedChatInviteEvent[]>(`wb:accepted_chat_invites:${targetMsg.senderUserId}`)) ?? [];
+    const nowMs = Date.now();
+    const freshSenderEvents = senderEvents.filter((evt) => {
+      const ms = Date.parse(evt.acceptedAt);
+      return Number.isFinite(ms) && nowMs - ms <= ACCEPTED_CHAT_INVITE_TTL_MS;
+    });
+    freshSenderEvents.unshift({
+      inviteId,
+      roomCode: launchedRoomCode,
+      kind: inv.kind,
+      gameTitle: inv.gameTitle,
+      partnerName: profile.displayName,
+      acceptedAt: new Date().toISOString(),
+    });
+
+    await Promise.all([
+      kvSet(key, updatedMsgs),
+      kvSet(`wb:accepted_chat_invites:${targetMsg.senderUserId}`, freshSenderEvents.slice(0, 10)),
+    ]);
+
+    return {
+      messages: updatedMsgs,
+      accepted: true,
+      kind: inv.kind,
+      roomCode: launchedRoomCode,
+      room: launchedRoom,
+      coupleRoom: launchedCoupleRoom,
+    };
+  });
+}
+
+// --- In-Game Room Chat & Live Partner Relationship Status ---
+
+export async function getRoomChatMessages(roomCodeRaw: string): Promise<RoomChatMessage[]> {
+  const code = roomCodeRaw.trim().toUpperCase();
+  if (!code) return [];
+  return (await kvGet<RoomChatMessage[]>(`wb:room_chat:${code}`)) ?? [];
+}
+
+export async function sendRoomChatMessage(
+  profile: PlayerProfile,
+  roomCodeRaw: string,
+  rawText: string,
+  kind: 'text' | 'emote' = 'text'
+): Promise<RoomChatMessage[]> {
+  const code = roomCodeRaw.trim().toUpperCase();
+  const text = rawText.trim().slice(0, 260);
+  if (!code || !text) {
+    throw new Error('Message cannot be empty.');
+  }
+
+  return withSocialLock(`room_chat:${code}`, async () => {
+    const existing = (await kvGet<RoomChatMessage[]>(`wb:room_chat:${code}`)) ?? [];
+    const msg: RoomChatMessage = {
+      id: crypto.randomUUID(),
+      senderUserId: profile.userId,
+      senderName: profile.displayName,
+      senderAvatar: profile.avatar,
+      text,
+      kind,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = [...existing, msg].slice(-80);
+    await kvSet(`wb:room_chat:${code}`, updated, 10800);
+    return updated;
+  });
+}
+
+export async function getRoomRelationshipSnapshot(
+  profile: PlayerProfile,
+  roomCodeRaw: string,
+  partner: { userId: string; displayName: string; avatar: string; locationLabel: string } | null
+): Promise<RoomRelationshipSnapshot> {
+  const roomCode = roomCodeRaw.trim().toUpperCase();
+  if (!partner) {
+    return {
+      roomCode,
+      partner: null,
+      isFriend: false,
+      hasOutgoingFriendReq: false,
+      hasIncomingFriendReq: false,
+      isCouple: false,
+      hasPendingCoupleReq: false,
+      coupleProfile: null,
+    };
+  }
+
+  const [myFriends, myOutFriendReqs, myInFriendReqs, coupleProfile, myCoupleReqs] = await Promise.all([
+    kvGet<string[]>(`wb:friends:${profile.userId}`),
+    kvGet<StoredOutgoingFriendRequests>(`wb:friend_reqs_out:${profile.userId}`),
+    kvGet<StoredFriendRequests>(`wb:friend_reqs:${profile.userId}`),
+    getCoupleProfileForUser(profile.userId),
+    kvGet<StoredCoupleRequests>(`wb:couple_reqs:${profile.userId}`),
+  ]);
+
+  const isFriend = (myFriends ?? []).includes(partner.userId);
+  const hasOutgoingFriendReq = (myOutFriendReqs?.outgoing ?? []).some((r) => r.toUserId === partner.userId);
+  const hasIncomingFriendReq = (myInFriendReqs?.incoming ?? []).some((r) => r.fromUserId === partner.userId);
+
+  const isCoupleWithPartner = Boolean(
+    coupleProfile &&
+      (coupleProfile.partnerA.userId === partner.userId || coupleProfile.partnerB.userId === partner.userId)
+  );
+  const hasPendingCoupleReq = Boolean(
+    (myCoupleReqs?.outgoing ?? []).some((r) => r.toUserId === partner.userId) ||
+      (myCoupleReqs?.incoming ?? []).some((r) => r.fromUserId === partner.userId)
+  );
+
+  return {
+    roomCode,
+    partner: {
+      ...partner,
+      friendCode: getFriendCode(partner.userId),
+    },
+    isFriend,
+    hasOutgoingFriendReq,
+    hasIncomingFriendReq,
+    isCouple: isCoupleWithPartner,
+    hasPendingCoupleReq,
+    coupleProfile: isCoupleWithPartner ? coupleProfile : null,
+  };
 }

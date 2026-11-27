@@ -5,9 +5,11 @@ import {
   hasRemoteStore,
   pullCoupleRoom,
   pullCustomPacks,
+  pullRemoteProfile,
   pullWordBattleRoom,
   pushCoupleRoom,
   pushCustomPack,
+  pushRemoteProfile,
   pushWordBattleRoom,
 } from './remoteStore.ts';
 import { CURATED_CATEGORIES } from './wordBank.ts';
@@ -54,19 +56,32 @@ import {
   withCoupleLock,
 } from './coupleEngine.ts';
 import {
+  cancelFriendRequest,
   getFriendChatMessages,
   getFriendCode,
   getFriendDashboard,
   getPartyLobby,
+  getRoomChatMessages,
+  getRoomRelationshipSnapshot,
   launchPartyLobbyGame,
   listLiveRooms,
+  pingFriendTyping,
+  reactToFriendChatMessage,
   registerProfileDirectory,
   removeFriend,
+  respondToChatGameInvite,
+  respondToCoupleRequest,
   respondToFriendRequest,
   respondToPartyJoinRequest,
+  searchPlayerDirectory,
+  sendCoupleRequest,
   sendFriendChatMessage,
   sendFriendRequest,
   sendPartyJoinRequest,
+  sendRoomChatMessage,
+  syncCouplePointsDelta,
+  unlinkCouple,
+  updateCoupleProfileDetails,
   updatePartyLobbySelection,
   upsertPresence,
 } from './socialEngine.ts';
@@ -123,6 +138,27 @@ function setGuestSessionCookie(req: Request, res: Response, token: string): void
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+const hydratedUserIds = new Set<string>();
+
+async function hydrateProfileOnce<T extends PlayerProfile>(profile: T): Promise<T>;
+async function hydrateProfileOnce(profile: PlayerProfile | null): Promise<PlayerProfile | null>;
+async function hydrateProfileOnce<T extends PlayerProfile>(profile: T | null): Promise<T | null> {
+  if (!profile) return null;
+  if (hydratedUserIds.has(profile.userId)) return profile;
+  hydratedUserIds.add(profile.userId);
+  const remote = await pullRemoteProfile(profile.userId);
+  if (!remote) return profile;
+  const saved = updateProfile(profile.userId, {
+    displayName: remote.displayName,
+    avatar: remote.avatar,
+    locationLabel: remote.locationLabel,
+  });
+  return {
+    ...profile,
+    ...saved,
+  };
+}
+
 function resolveCallerProfile(req: Request, res?: Response, autoProvision = false): PlayerProfile | null {
   const token = extractCallerToken(req);
   if (token) {
@@ -140,6 +176,15 @@ function resolveCallerProfile(req: Request, res?: Response, autoProvision = fals
     return created;
   }
   return null;
+}
+
+async function resolveHydratedProfile(
+  req: Request,
+  res?: Response,
+  autoProvision = false
+): Promise<PlayerProfile | null> {
+  const prof = resolveCallerProfile(req, res, autoProvision);
+  return hydrateProfileOnce(prof);
 }
 
 export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
@@ -189,9 +234,14 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     try {
       ensureCuratedWordBankSeeded();
       const token = extractCallerToken(req);
-      const profile = getOrCreateProfile(token);
+      let profile = getOrCreateProfile(token);
       setGuestSessionCookie(req, res, profile.sessionToken);
-      await registerProfileDirectory(profile);
+      profile = (await hydrateProfileOnce(profile)) ?? profile;
+      try {
+        await registerProfileDirectory(profile);
+      } catch (err) {
+        console.warn('[WORD BATTLE] registerProfileDirectory failed:', (err as Error).message);
+      }
       res.json({
         userId: profile.userId,
         friendCode: getFriendCode(profile.userId),
@@ -214,7 +264,11 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         avatar: typeof req.body?.avatar === 'string' ? req.body.avatar : undefined,
         locationLabel: typeof req.body?.locationLabel === 'string' ? req.body.locationLabel : undefined,
       });
-      await registerProfileDirectory(updated, true);
+      hydratedUserIds.add(updated.userId);
+      await Promise.all([
+        pushRemoteProfile(updated),
+        registerProfileDirectory(updated, true).catch(() => undefined),
+      ]);
       res.json(updated);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -380,6 +434,12 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
         }
 
         if (after) {
+          if (before) {
+            const gameTitle = after.settings.categoryLabel
+              ? `WORD BATTLE · ${after.settings.categoryLabel}`
+              : 'WORD BATTLE';
+            await syncCouplePointsDelta(before.players, after.players, gameTitle, code);
+          }
           await pushWordBattleRoom(code);
           callbacks.onRoomUpdated?.(code, after, prevTurnPlayer);
         }
@@ -420,10 +480,19 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
-  app.get('/api/stats', (req, res) => {
+  app.get('/api/stats', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      let profile = resolveCallerProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
+      const remoteProf = await pullRemoteProfile(profile.userId);
+      if (remoteProf) {
+        profile = {
+          ...profile,
+          displayName: remoteProf.displayName,
+          avatar: remoteProf.avatar,
+          locationLabel: remoteProf.locationLabel,
+        };
+      }
       const stats = getPlayerCareerStats(profile);
       const history = getMatchHistory(profile.userId);
       const recentGlobal = getMatchHistory();
@@ -586,6 +655,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
       const coupleRoom = await withCoupleLock(code, async () => {
         await pullCoupleRoom(code);
+        const beforeState = getPublicCoupleRoomState(code, profile.userId);
         switch (msg.type) {
           case 'couple_update_config':
             updateCoupleConfig(code, profile.userId, msg.config, msg.totalRounds);
@@ -614,9 +684,18 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
           default:
             throw new Error('Unsupported couple game action.');
         }
+        const afterState = getPublicCoupleRoomState(code, profile.userId);
+        if (beforeState && afterState) {
+          await syncCouplePointsDelta(
+            beforeState.players,
+            afterState.players,
+            afterState.gameTitle,
+            code
+          );
+        }
         await pushCoupleRoom(code);
         callbacks.onCoupleRoomUpdated?.(code);
-        return getPublicCoupleRoomState(code, profile.userId);
+        return afterState;
       });
 
       if (!coupleRoom) return res.status(404).json({ error: 'Room not found' });
@@ -639,7 +718,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.post('/api/presence', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const record = await upsertPresence(profile, {
         status: req.body?.status,
@@ -655,7 +734,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.get('/api/friends/state', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const dashboard = await getFriendDashboard(profile);
       res.json(dashboard);
@@ -664,9 +743,20 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
+  app.get('/api/friends/search', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const results = await searchPlayerDirectory(profile, String(req.query?.q ?? ''));
+      res.json({ results });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/friends/request', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const query = String(req.body?.query ?? '');
       const result = await sendFriendRequest(profile, query);
@@ -676,9 +766,20 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
+  app.delete('/api/friends/request/:requestId', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      await cancelFriendRequest(profile, String(req.params.requestId ?? ''));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/friends/respond', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const requestId = String(req.body?.requestId ?? '');
       const accept = Boolean(req.body?.accept);
@@ -691,7 +792,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.delete('/api/friends/:friendUserId', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       await removeFriend(profile, String(req.params.friendUserId ?? ''));
       res.json({ ok: true });
@@ -702,10 +803,10 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.get('/api/friends/:friendUserId/chat', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
-      const messages = await getFriendChatMessages(profile, String(req.params.friendUserId ?? ''));
-      res.json({ messages });
+      const thread = await getFriendChatMessages(profile, String(req.params.friendUserId ?? ''));
+      res.json(thread);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -713,12 +814,28 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.post('/api/friends/:friendUserId/chat', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
-      const messages = await sendFriendChatMessage(
+      const messages = await sendFriendChatMessage(profile, String(req.params.friendUserId ?? ''), {
+        text: typeof req.body?.text === 'string' ? req.body.text : '',
+        kind: req.body?.kind,
+        gameInvite: req.body?.gameInvite,
+      });
+      res.json({ messages });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/:friendUserId/chat/react', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const messages = await reactToFriendChatMessage(
         profile,
         String(req.params.friendUserId ?? ''),
-        String(req.body?.text ?? '')
+        String(req.body?.messageId ?? ''),
+        String(req.body?.emoji ?? '')
       );
       res.json({ messages });
     } catch (err) {
@@ -726,9 +843,170 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
     }
   });
 
+  app.post('/api/friends/:friendUserId/typing', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      await pingFriendTyping(profile, String(req.params.friendUserId ?? ''));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/friends/:friendUserId/chat/invite-respond', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const result = await respondToChatGameInvite(
+        profile,
+        String(req.params.friendUserId ?? ''),
+        String(req.body?.inviteId ?? ''),
+        Boolean(req.body?.accept)
+      );
+      if (result.accepted && result.roomCode) {
+        if (result.kind === 'couple_game') {
+          callbacks.onCoupleRoomUpdated?.(result.roomCode);
+        } else if (result.room) {
+          callbacks.onRoomUpdated?.(result.roomCode, result.room);
+        }
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Couples Profile & "When We Met" Routes ---
+
+  app.post('/api/couple/request', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const result = await sendCoupleRequest(
+        profile,
+        String(req.body?.friendUserId ?? ''),
+        String(req.body?.metDate ?? ''),
+        typeof req.body?.coupleName === 'string' ? req.body.coupleName : undefined
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/couple/respond', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const result = await respondToCoupleRequest(
+        profile,
+        String(req.body?.requestId ?? ''),
+        Boolean(req.body?.accept)
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.patch('/api/couple', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const coupleProfile = await updateCoupleProfileDetails(profile, {
+        metDate: typeof req.body?.metDate === 'string' ? req.body.metDate : undefined,
+        coupleName: typeof req.body?.coupleName === 'string' ? req.body.coupleName : undefined,
+      });
+      res.json({ coupleProfile });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.delete('/api/couple', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      await unlinkCouple(profile);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- In-Game Room Chat & Relationship Routes ---
+
+  app.get('/api/rooms/:roomCode/chat', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, false);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const messages = await getRoomChatMessages(String(req.params.roomCode ?? ''));
+      res.json({ messages });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/rooms/:roomCode/chat', async (req, res) => {
+    try {
+      const profile = await resolveHydratedProfile(req, res, true);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const messages = await sendRoomChatMessage(
+        profile,
+        String(req.params.roomCode ?? ''),
+        String(req.body?.text ?? ''),
+        req.body?.kind === 'emote' ? 'emote' : 'text'
+      );
+      res.json({ messages });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/rooms/:roomCode/relationship', async (req, res) => {
+    try {
+      const profile = resolveCallerProfile(req, res, false);
+      if (!profile) return res.status(401).json({ error: 'Session required' });
+      const code = String(req.params.roomCode ?? '').trim().toUpperCase();
+      let partner: { userId: string; displayName: string; avatar: string; locationLabel: string } | null = null;
+
+      if (isCoupleRoomCode(code)) {
+        await pullCoupleRoom(code);
+        const cr = getPublicCoupleRoomState(code, profile.userId);
+        const found = cr?.players.find((p) => p.userId !== profile.userId);
+        if (found) {
+          partner = {
+            userId: found.userId,
+            displayName: found.displayName,
+            avatar: found.avatar,
+            locationLabel: found.locationLabel,
+          };
+        }
+      } else {
+        await pullWordBattleRoom(code);
+        const wb = getPublicRoomState(code);
+        const found = wb?.players.find((p) => p.userId !== profile.userId);
+        if (found) {
+          partner = {
+            userId: found.userId,
+            displayName: found.displayName,
+            avatar: found.avatar,
+            locationLabel: found.locationLabel,
+          };
+        }
+      }
+
+      const snapshot = await getRoomRelationshipSnapshot(profile, code, partner);
+      res.json(snapshot);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/friends/join-request', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const friendUserId = String(req.body?.friendUserId ?? '');
       const request = await sendPartyJoinRequest(profile, friendUserId);
@@ -740,7 +1018,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.post('/api/friends/join-respond', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const requestId = String(req.body?.requestId ?? '');
       const accept = Boolean(req.body?.accept);
@@ -753,7 +1031,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.get('/api/party-lobbies/:lobbyCode', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const lobby = await getPartyLobby(req.params.lobbyCode, profile.userId);
       res.json({ lobby });
@@ -764,7 +1042,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.post('/api/party-lobbies/:lobbyCode/select', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const lobby = await updatePartyLobbySelection(req.params.lobbyCode, profile, req.body ?? {});
       res.json({ lobby });
@@ -775,7 +1053,7 @@ export function createExpressApp(callbacks: AppSyncCallbacks = {}) {
 
   app.post('/api/party-lobbies/:lobbyCode/launch', async (req, res) => {
     try {
-      const profile = resolveCallerProfile(req, res, true);
+      const profile = await resolveHydratedProfile(req, res, true);
       if (!profile) return res.status(401).json({ error: 'Session required' });
       const launched = await launchPartyLobbyGame(req.params.lobbyCode, profile);
       if (launched.kind === 'word_battle') {
