@@ -12,6 +12,7 @@ import {
 } from '../../shared/coupleGames';
 import type { PlayerProfile } from '../../shared/types';
 import type { SessionState } from '../hooks/useGameSocket';
+import { apiUrl, readJsonOrThrow } from '../utils/http';
 import { ProfileCustomizer } from './ProfileCustomizer';
 
 interface CoupleGamesHubViewProps {
@@ -70,8 +71,8 @@ export function CoupleGamesHubView({
   }, [session]);
 
   useEffect(() => {
-    fetch('/api/couple-games')
-      .then((r) => r.json())
+    fetch(apiUrl('/api/couple-games'))
+      .then((r) => readJsonOrThrow<{ recentGlobal?: CoupleHistoryItem[] }>(r))
       .then((data) => {
         if (Array.isArray(data.recentGlobal)) {
           setRecentMatches(data.recentGlobal.slice(0, 4));

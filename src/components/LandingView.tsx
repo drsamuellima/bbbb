@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, BarChart3, Heart, Layers, Play, Users } from 'luc
 import { COUPLE_GAMES_CATALOG } from '../../shared/coupleGames';
 import type { MatchHistoryItem, PlayerCareerStats } from '../../shared/types';
 import { EMBLEM_IMAGE_SRC } from '../utils/avatars';
+import { apiUrl, readJsonOrThrow } from '../utils/http';
 import type { AppScreen } from './TopBar';
 import type { BackendCapabilities } from '../lib/supabaseStatus';
 
@@ -24,15 +25,19 @@ export function LandingView({ authFetch, onNavigate, onOpenHowToPlay }: LandingV
       try {
         const [statsRes, healthRes] = await Promise.all([
           authFetch('/api/stats'),
-          fetch('/api/health'),
+          fetch(apiUrl('/api/health')),
         ]);
         if (statsRes.ok && active) {
-          const data = await statsRes.json();
+          const data = await readJsonOrThrow<{
+            stats: PlayerCareerStats;
+            history?: MatchHistoryItem[];
+            recentGlobal?: MatchHistoryItem[];
+          }>(statsRes);
           setStats(data.stats);
           setRecentMatches(data.history?.length ? data.history.slice(0, 3) : (data.recentGlobal ?? []).slice(0, 3));
         }
         if (healthRes.ok && active) {
-          setCapabilities(await healthRes.json());
+          setCapabilities(await readJsonOrThrow<BackendCapabilities>(healthRes));
         }
       } catch {
         // Ignore transient fetch errors on landing

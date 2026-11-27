@@ -14,4 +14,5 @@ export interface BackendCapabilities {
   categories: string[];
   geminiEnabled: boolean;
   supabaseConfigured: boolean;
+  runtime?: 'serverless' | 'node';
 }

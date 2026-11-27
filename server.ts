@@ -1,24 +1,18 @@
 import 'dotenv/config';
 import http from 'node:http';
 import path from 'node:path';
-import express, { type Request, type Response } from 'express';
+import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { seedCuratedWordBank } from './server/db.ts';
+import { ensureCuratedWordBankSeeded } from './server/db.ts';
+import { createExpressApp } from './server/app.ts';
 import { CURATED_CATEGORIES } from './server/wordBank.ts';
 import {
   answerMcq,
   askYesNoQuestion,
-  createCustomPack,
-  createRoom,
   endMatchEarly,
-  getMatchHistory,
-  getOrCreateProfile,
-  getPlayerCareerStats,
   getProfileByToken,
   getPublicRoomState,
-  joinRoom,
-  listCustomPacks,
   passTurn,
   requestMcq,
   revealNextHint,
@@ -28,17 +22,12 @@ import {
   submitGuess,
   sweepExpiredTurns,
   triggerRematch,
-  updateProfile,
   withRoomLock,
 } from './server/gameEngine.ts';
 import {
-  createCoupleRoom,
   endCoupleMatch,
   getPublicCoupleRoomState,
   handleCoupleGameAction,
-  isCoupleRoomCode,
-  joinCoupleRoom,
-  listCoupleHistory,
   nextCoupleRound,
   rematchCoupleGame,
   sendCoupleReaction,
@@ -48,282 +37,13 @@ import {
   updateCoupleConfig,
   withCoupleLock,
 } from './server/coupleEngine.ts';
-import { COUPLE_GAMES_CATALOG } from './shared/coupleGames.ts';
-import type { ClientWsMessage, PlayerProfile, ServerWsMessage } from './shared/types.ts';
+import type { ClientWsMessage, PublicRoomState, ServerWsMessage } from './shared/types.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
-// Seed curated 330+ word bank on startup
-const totalCuratedWords = seedCuratedWordBank();
+const totalCuratedWords = ensureCuratedWordBankSeeded();
 console.log(`[WORD BATTLE] Curated word bank ready (${totalCuratedWords} entries across ${CURATED_CATEGORIES.length} categories).`);
-
-const app = express();
-app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
-  }
-  return out;
-}
-
-function setGuestSessionCookie(req: Request, res: Response, token: string): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  const parts = [
-    `wb_guest=${encodeURIComponent(token)}`,
-    'Path=/',
-    'HttpOnly',
-    'Max-Age=2592000',
-  ];
-  if (isHttps) {
-    parts.push('SameSite=None', 'Secure', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
-  }
-  res.setHeader('Set-Cookie', parts.join('; '));
-}
-
-function resolveCallerProfile(req: Request): PlayerProfile | null {
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    const profile = getProfileByToken(token);
-    if (profile) return profile;
-  }
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies.wb_guest) {
-    return getProfileByToken(cookies.wb_guest);
-  }
-  return null;
-}
-
-// --- API Routes ---
-
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    curatedWordCount: totalCuratedWords,
-    categories: CURATED_CATEGORIES,
-    geminiEnabled: Boolean(process.env.GEMINI_API_KEY),
-    supabaseConfigured: Boolean(process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY),
-  });
-});
-
-app.post('/api/session', (req, res) => {
-  try {
-    const cookies = parseCookies(req.headers.cookie);
-    const authHeader = req.headers.authorization;
-    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-    const profile = getOrCreateProfile(bearer ?? cookies.wb_guest ?? null);
-    setGuestSessionCookie(req, res, profile.sessionToken);
-    res.json({
-      userId: profile.userId,
-      displayName: profile.displayName,
-      avatar: profile.avatar,
-      locationLabel: profile.locationLabel,
-      sessionToken: profile.sessionToken,
-    });
-  } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
-  }
-});
-
-app.patch('/api/profile', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const updated = updateProfile(profile.userId, {
-      displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
-      avatar: typeof req.body?.avatar === 'string' ? req.body.avatar : undefined,
-      locationLabel: typeof req.body?.locationLabel === 'string' ? req.body.locationLabel : undefined,
-    });
-    res.json(updated);
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/rooms', (req, res) => {
-  try {
-    let profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-
-    if (req.body?.profile) {
-      profile = updateProfile(profile.userId, req.body.profile);
-    }
-
-    const room = createRoom(profile, req.body?.settings ?? {});
-    res.status(201).json({ room });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/rooms/join', async (req, res) => {
-  try {
-    let profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-
-    const roomCode = String(req.body?.roomCode ?? '').trim().toUpperCase();
-    if (!roomCode) return res.status(400).json({ error: 'Room code is required' });
-
-    if (req.body?.profile) {
-      profile = updateProfile(profile.userId, req.body.profile);
-    }
-
-    const room = await withRoomLock(roomCode, () => joinRoom(profile!, roomCode));
-    broadcastRoomState(room.roomCode, room);
-    res.json({ room });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.get('/api/rooms/:roomCode', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const room = getPublicRoomState(req.params.roomCode);
-    if (!room) return res.status(404).json({ error: 'Room not found' });
-    res.json({ room });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.get('/api/packs', (_req, res) => {
-  try {
-    res.json({ packs: listCustomPacks(), categories: CURATED_CATEGORIES });
-  } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/packs', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const pack = createCustomPack(
-      profile,
-      String(req.body?.name ?? ''),
-      String(req.body?.description ?? ''),
-      Array.isArray(req.body?.words) ? req.body.words : []
-    );
-    res.status(201).json({ pack });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.get('/api/stats', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const stats = getPlayerCareerStats(profile);
-    const history = getMatchHistory(profile.userId);
-    const recentGlobal = getMatchHistory();
-    res.json({ stats, history, recentGlobal });
-  } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
-  }
-});
-
-// --- 15 Online Couple Games API Routes ---
-
-app.get('/api/couple-games', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    res.json({
-      games: COUPLE_GAMES_CATALOG,
-      history: listCoupleHistory(profile?.userId),
-      recentGlobal: listCoupleHistory(),
-    });
-  } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/couple-rooms', (req, res) => {
-  try {
-    let profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    if (req.body?.profile) {
-      profile = updateProfile(profile.userId, req.body.profile);
-    }
-    const gameId = String(req.body?.gameId ?? '');
-    const totalRounds = typeof req.body?.totalRounds === 'number' ? req.body.totalRounds : undefined;
-    const config = req.body?.config && typeof req.body.config === 'object' ? req.body.config : undefined;
-    const coupleRoom = createCoupleRoom(profile, gameId, totalRounds, config);
-    res.status(201).json({ coupleRoom });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/couple-rooms/join', async (req, res) => {
-  try {
-    let profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const roomCode = String(req.body?.roomCode ?? '').trim().toUpperCase();
-    if (!roomCode) return res.status(400).json({ error: 'Room code is required' });
-    if (req.body?.profile) {
-      profile = updateProfile(profile.userId, req.body.profile);
-    }
-    const coupleRoom = await withCoupleLock(roomCode, () => joinCoupleRoom(profile!, roomCode));
-    broadcastCoupleRoomState(coupleRoom.roomCode);
-    res.json({ coupleRoom });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.post('/api/rooms/join-any', async (req, res) => {
-  try {
-    let profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const roomCode = String(req.body?.roomCode ?? '').trim().toUpperCase();
-    if (!roomCode) return res.status(400).json({ error: 'Room code is required' });
-    if (req.body?.profile) {
-      profile = updateProfile(profile.userId, req.body.profile);
-    }
-    if (isCoupleRoomCode(roomCode)) {
-      const coupleRoom = await withCoupleLock(roomCode, () => joinCoupleRoom(profile!, roomCode));
-      broadcastCoupleRoomState(coupleRoom.roomCode);
-      res.json({ kind: 'couple_game', coupleRoom });
-      return;
-    }
-    const room = await withRoomLock(roomCode, () => joinRoom(profile!, roomCode));
-    broadcastRoomState(room.roomCode, room);
-    res.json({ kind: 'word_battle', room });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-app.get('/api/couple-rooms/:roomCode', (req, res) => {
-  try {
-    const profile = resolveCallerProfile(req);
-    if (!profile) return res.status(401).json({ error: 'Session required' });
-    const coupleRoom = getPublicCoupleRoomState(req.params.roomCode, profile.userId);
-    if (!coupleRoom) return res.status(404).json({ error: 'Room not found' });
-    res.json({ coupleRoom });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-// --- HTTP + WebSocket Server ---
-
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
 
 interface SocketMeta {
   ws: WebSocket;
@@ -341,7 +61,11 @@ function sendWs(ws: WebSocket, msg: ServerWsMessage): void {
   }
 }
 
-function broadcastRoomState(roomCode: string, roomState: ReturnType<typeof getPublicRoomState>, previousPlayerId?: string | null): void {
+function broadcastRoomState(
+  roomCode: string,
+  roomState: PublicRoomState | null,
+  previousPlayerId?: string | null
+): void {
   if (!roomState) return;
   const code = roomCode.toUpperCase();
   const subs = roomSubscribers.get(code);
@@ -377,6 +101,14 @@ function broadcastCoupleRoomState(roomCode: string): void {
     }
   }
 }
+
+const app = createExpressApp({
+  onRoomUpdated: broadcastRoomState,
+  onCoupleRoomUpdated: broadcastCoupleRoomState,
+});
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
 
 function detachSubscriber(meta: SocketMeta): void {
   if (meta.roomCode && meta.roomType === 'word_battle') {

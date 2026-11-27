@@ -144,11 +144,17 @@ export function generateRoomCode(): string {
   return crypto.randomBytes(3).toString('hex').toUpperCase();
 }
 
+function deterministicIdFromToken(token: string): string {
+  const hex = crypto.createHash('sha256').update(token).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function getOrCreateProfile(sessionToken?: string | null): PlayerProfile & { sessionToken: string } {
-  if (sessionToken) {
+  const cleanToken = sessionToken?.trim() ?? '';
+  if (cleanToken) {
     const row = db
       .prepare('SELECT id, session_token, display_name, avatar, location_label FROM profiles WHERE session_token = ?')
-      .get(sessionToken) as
+      .get(cleanToken) as
       | { id: string; session_token: string; display_name: string; avatar: string; location_label: string }
       | undefined;
     if (row) {
@@ -162,14 +168,31 @@ export function getOrCreateProfile(sessionToken?: string | null): PlayerProfile 
     }
   }
 
-  const id = crypto.randomUUID();
-  const newToken = crypto.randomBytes(32).toString('hex');
+  const reuseValidToken = /^[a-zA-Z0-9_-]{24,128}$/.test(cleanToken);
+  const newToken = reuseValidToken ? cleanToken : crypto.randomBytes(32).toString('hex');
+  const id = reuseValidToken ? deterministicIdFromToken(newToken) : crypto.randomUUID();
   const now = new Date().toISOString();
   const defaultName = `Player ${id.slice(0, 4).toUpperCase()}`;
 
   db.prepare(
-    'INSERT INTO profiles (id, session_token, display_name, avatar, location_label, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT OR IGNORE INTO profiles (id, session_token, display_name, avatar, location_label, created_at) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(id, newToken, defaultName, 'cartographer', 'Global 🌍', now);
+
+  const hydrated = db
+    .prepare('SELECT id, session_token, display_name, avatar, location_label FROM profiles WHERE session_token = ?')
+    .get(newToken) as
+    | { id: string; session_token: string; display_name: string; avatar: string; location_label: string }
+    | undefined;
+
+  if (hydrated) {
+    return {
+      userId: hydrated.id,
+      sessionToken: hydrated.session_token,
+      displayName: hydrated.display_name,
+      avatar: hydrated.avatar,
+      locationLabel: hydrated.location_label,
+    };
+  }
 
   return {
     userId: id,

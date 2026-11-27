@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Layers, Plus, Trash2 } from 'lucide-react';
 import type { CustomWordItem, CustomWordPack, Difficulty } from '../../shared/types';
+import { apiUrl, readJsonOrThrow } from '../utils/http';
 
 interface CustomPacksViewProps {
   authFetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -29,8 +30,8 @@ export function CustomPacksView({ authFetch, onBack, onUseInNewGame }: CustomPac
 
   async function loadPacks() {
     try {
-      const res = await fetch('/api/packs');
-      const data = await res.json();
+      const res = await fetch(apiUrl('/api/packs'));
+      const data = await readJsonOrThrow<{ packs?: CustomWordPack[]; categories?: string[] }>(res);
       if (Array.isArray(data.packs)) setPacks(data.packs);
       if (Array.isArray(data.categories)) setCategories(data.categories);
     } catch {
@@ -82,8 +83,7 @@ export function CustomPacksView({ authFetch, onBack, onUseInNewGame }: CustomPac
           words: validWords,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save pack');
+      const data = await readJsonOrThrow<{ pack: CustomWordPack }>(res, 'Failed to save pack');
       setName('');
       setDescription('');
       setWords([EMPTY_WORD(), EMPTY_WORD(), EMPTY_WORD()]);

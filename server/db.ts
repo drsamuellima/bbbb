@@ -1,9 +1,19 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CURATED_WORD_BANK } from './wordBank.ts';
 
-const dataDir = path.resolve(process.cwd(), 'data');
+const isServerless = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
+);
+
+const dataDir = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : isServerless
+    ? path.join(os.tmpdir(), 'word_battle_data')
+    : path.resolve(process.cwd(), 'data');
+
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
@@ -11,7 +21,11 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, 'word_battle.db');
 export const db = new DatabaseSync(dbPath);
 
-db.exec('PRAGMA journal_mode = WAL;');
+try {
+  db.exec('PRAGMA journal_mode = WAL;');
+} catch {
+  // Ignore WAL errors on filesystems that do not support WAL
+}
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -153,6 +167,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_couple_players_room ON couple_players(room_id);
 `);
 
+let cachedCuratedWordCount: number | null = null;
+
 export function seedCuratedWordBank(): number {
   const upsert = db.prepare(`
     INSERT INTO word_bank (
@@ -193,5 +209,18 @@ export function seedCuratedWordBank(): number {
   }
 
   const row = db.prepare('SELECT COUNT(*) as total FROM word_bank WHERE pack_id IS NULL').get() as { total: number };
+  cachedCuratedWordCount = row.total;
   return row.total;
+}
+
+export function ensureCuratedWordBankSeeded(): number {
+  if (cachedCuratedWordCount !== null) {
+    return cachedCuratedWordCount;
+  }
+  const existing = db.prepare('SELECT COUNT(*) as total FROM word_bank WHERE pack_id IS NULL').get() as { total: number };
+  if (existing.total >= CURATED_WORD_BANK.length) {
+    cachedCuratedWordCount = existing.total;
+    return existing.total;
+  }
+  return seedCuratedWordBank();
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Save, Trophy } from 'lucide-react';
 import type { MatchHistoryItem, PlayerCareerStats, PlayerProfile } from '../../shared/types';
+import { readJsonOrThrow } from '../utils/http';
 import { ProfileCustomizer } from './ProfileCustomizer';
 
 interface StatsAndHistoryViewProps {
@@ -26,8 +27,11 @@ export function StatsAndHistoryView({ authFetch, onUpdateProfile, onBack }: Stat
     async function load() {
       try {
         const res = await authFetch('/api/stats');
-        if (!res.ok) throw new Error('Failed to load stats');
-        const data = await res.json();
+        const data = await readJsonOrThrow<{
+          stats: PlayerCareerStats;
+          history?: MatchHistoryItem[];
+          recentGlobal?: MatchHistoryItem[];
+        }>(res, 'Failed to load stats');
         if (active) {
           setStats(data.stats);
           setHistory(data.history ?? []);

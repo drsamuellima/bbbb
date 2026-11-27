@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
 import type { CustomWordPack, Difficulty, GameMode, PlayerProfile, RoomSettings } from '../../shared/types';
 import { ProfileCustomizer } from './ProfileCustomizer';
+import { apiUrl, readJsonOrThrow } from '../utils/http';
 import type { SessionState } from '../hooks/useGameSocket';
 
 interface CreateRoomViewProps {
@@ -51,8 +52,8 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
   }, [session]);
 
   useEffect(() => {
-    fetch('/api/packs')
-      .then((r) => r.json())
+    fetch(apiUrl('/api/packs'))
+      .then((r) => readJsonOrThrow<{ packs?: CustomWordPack[] }>(r))
       .then((data) => {
         if (Array.isArray(data.packs)) setPacks(data.packs);
       })
