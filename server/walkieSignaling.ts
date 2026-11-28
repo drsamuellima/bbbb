@@ -124,6 +124,14 @@ export function createShortDistanceExpressApp() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  // Normalize request URLs if serverless rewrites stripped the '/api' prefix
+  app.use((req, _res, next) => {
+    if (!req.url.startsWith('/api') && !req.url.startsWith('/ws')) {
+      req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -162,6 +170,17 @@ export function createShortDistanceExpressApp() {
         sendToUser(uid, { type: 'friends_updated' });
       }
     },
+  });
+
+  // Centralized JSON error handler so unhandled server errors never output raw HTML
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unified API error handler caught:', err);
+    const message = err instanceof Error ? err.message : 'Internal Server Error';
+    const status =
+      typeof (err as { status?: number })?.status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    res.status(status).json({ error: message, code: 'SERVER_ERROR' });
   });
 
   return app;

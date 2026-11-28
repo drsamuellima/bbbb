@@ -27,6 +27,8 @@ export interface UserProfile {
   radioJoinSound: string;
   voiceTrained?: boolean;
   voiceStylePrompt?: string;
+  voiceToTextEnabled?: boolean;
+  voiceClipSampleUrl?: string;
   createdAt: string;
 }
 

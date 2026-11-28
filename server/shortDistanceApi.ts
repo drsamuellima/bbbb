@@ -32,6 +32,8 @@ interface ExtendedProfileMeta {
   radioJoinSound?: string;
   voiceTrained?: boolean;
   voiceStylePrompt?: string;
+  voiceToTextEnabled?: boolean;
+  voiceClipSampleUrl?: string;
 }
 
 interface PresenceKv {
@@ -157,6 +159,8 @@ function hydrateProfile(row: {
     radioJoinSound: meta.radioJoinSound ?? 'cb-chirp',
     voiceTrained: meta.voiceTrained ?? false,
     voiceStylePrompt: meta.voiceStylePrompt,
+    voiceToTextEnabled: meta.voiceToTextEnabled ?? true,
+    voiceClipSampleUrl: meta.voiceClipSampleUrl,
     createdAt: row.created_at,
   };
 }
@@ -364,6 +368,10 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
     const radioAutoPlay =
       typeof req.body?.radioAutoPlay === 'boolean' ? req.body.radioAutoPlay : profile.radioAutoPlay;
     const radioJoinSound = sanitize(req.body?.radioJoinSound, 32, profile.radioJoinSound);
+    const voiceToTextEnabled =
+      typeof req.body?.voiceToTextEnabled === 'boolean'
+        ? req.body.voiceToTextEnabled
+        : profile.voiceToTextEnabled;
 
     db.prepare('UPDATE profiles SET display_name = ?, avatar = ?, location_label = ? WHERE id = ?').run(
       displayName,
@@ -382,6 +390,7 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
       accentColor,
       radioAutoPlay,
       radioJoinSound,
+      voiceToTextEnabled,
     });
 
     const updated = getProfileById(profile.userId)!;
@@ -434,10 +443,28 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
       ...ext,
       voiceTrained: true,
       voiceStylePrompt,
+      voiceClipSampleUrl: audioDataUrl,
     });
 
     const updated = getProfileById(profile.userId)!;
     res.json({ profile: updated, voiceStylePrompt });
+  });
+
+  // Reset or delete trained voice clip
+  app.post('/api/profile/voice-reset', (req, res) => {
+    const profile = requireAuth(req, res);
+    if (!profile) return;
+
+    const ext = kvGet<ExtendedProfileMeta>(`wb:profile_ext:${profile.userId}`, {});
+    kvSet(`wb:profile_ext:${profile.userId}`, {
+      ...ext,
+      voiceTrained: false,
+      voiceStylePrompt: undefined,
+      voiceClipSampleUrl: undefined,
+    });
+
+    const updated = getProfileById(profile.userId)!;
+    res.json({ profile: updated });
   });
 
   // Profile stats from SQLite history
@@ -680,7 +707,7 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
 
       let audioVoiceDataUrl: string | undefined = undefined;
       const ext = kvGet<ExtendedProfileMeta>(`wb:profile_ext:${profile.userId}`, {});
-      if (ext.voiceTrained && ext.voiceStylePrompt) {
+      if (ext.voiceToTextEnabled !== false && ext.voiceTrained && ext.voiceStylePrompt) {
         try {
           const ttsRes = await ai.models.generateContent({
             model: 'gemini-3.8-flash-lite-tts',

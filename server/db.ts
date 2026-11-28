@@ -1,22 +1,178 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'word_battle.db');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 let dbInstance: DatabaseSync | null = null;
 
+function isDirectoryWritable(dir: string): boolean {
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const testFile = path.join(dir, `.write-probe-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    fs.writeFileSync(testFile, 'ok');
+    fs.unlinkSync(testFile);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isServerless(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT ||
+    process.env.NOW_REGION ||
+    process.env.VERCEL_ENV
+  );
+}
+
+function resolveDatabasePath(): { dbPath: string; isMemory: boolean } {
+  const standardDataDir = path.resolve(process.cwd(), 'data');
+
+  // If local development / persistent server and data/ is writable, use standard path
+  if (!isServerless() && isDirectoryWritable(standardDataDir)) {
+    return {
+      dbPath: path.join(standardDataDir, 'word_battle.db'),
+      isMemory: false,
+    };
+  }
+
+  // In Vercel / AWS Lambda serverless or read-only deployments, use os.tmpdir()
+  try {
+    const tmpDir = path.join(os.tmpdir(), 'shortdistance_data');
+    if (!fs.existsSync(tmpDir)) {
+      fs.mkdirSync(tmpDir, { recursive: true });
+    }
+    const tmpDbPath = path.join(tmpDir, 'word_battle.db');
+
+    // On cold start, copy the bundled template database if present
+    if (!fs.existsSync(tmpDbPath)) {
+      const candidates = [
+        path.resolve(process.cwd(), 'data', 'word_battle.db'),
+        path.resolve(__dirname, '..', 'data', 'word_battle.db'),
+        path.resolve(__dirname, 'data', 'word_battle.db'),
+        path.resolve(process.cwd(), 'word_battle.db'),
+      ];
+      for (const cand of candidates) {
+        if (fs.existsSync(cand)) {
+          try {
+            const stat = fs.statSync(cand);
+            if (stat.size > 0) {
+              fs.copyFileSync(cand, tmpDbPath);
+              break;
+            }
+          } catch {
+            // continue checking other candidates
+          }
+        }
+      }
+    }
+
+    return { dbPath: tmpDbPath, isMemory: false };
+  } catch (err) {
+    console.warn('Unable to allocate database in os.tmpdir(), falling back to :memory:', err);
+    return { dbPath: ':memory:', isMemory: true };
+  }
+}
+
+function seedWordBankIfEmpty(db: DatabaseSync): void {
+  try {
+    const row = db.prepare('SELECT count(*) as cnt FROM word_bank').get() as { cnt: number } | undefined;
+    if (row && row.cnt > 0) return;
+
+    const possibleJsonPaths = [
+      path.resolve(__dirname, 'defaultWordBank.json'),
+      path.resolve(__dirname, '..', 'server', 'defaultWordBank.json'),
+      path.resolve(process.cwd(), 'server', 'defaultWordBank.json'),
+      path.resolve(process.cwd(), 'defaultWordBank.json'),
+    ];
+    let wordList: any[] = [];
+    for (const p of possibleJsonPaths) {
+      if (fs.existsSync(p)) {
+        try {
+          const raw = fs.readFileSync(p, 'utf-8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            wordList = parsed;
+            break;
+          }
+        } catch {
+          // continue search
+        }
+      }
+    }
+
+    if (wordList.length > 0) {
+      const insert = db.prepare(`
+        INSERT OR IGNORE INTO word_bank (
+          id, word, category, difficulty, hints_json, aliases_json, attributes_json, mcqs_json, explanation, pack_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      db.exec('BEGIN TRANSACTION;');
+      for (const w of wordList) {
+        insert.run(
+          w.id,
+          w.word,
+          w.category,
+          w.difficulty,
+          w.hints_json,
+          w.aliases_json,
+          w.attributes_json,
+          w.mcqs_json,
+          w.explanation,
+          w.pack_id ?? null,
+          w.created_at || new Date().toISOString()
+        );
+      }
+      db.exec('COMMIT;');
+    }
+  } catch (err) {
+    console.warn('Word bank seeding notice:', err);
+  }
+}
+
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
 
-  // Ensure tables exist on fresh environments while preserving existing word_battle.db rows
+  const { dbPath, isMemory } = resolveDatabasePath();
+  let db: DatabaseSync;
+
+  if (isMemory) {
+    db = new DatabaseSync(':memory:');
+  } else {
+    try {
+      db = new DatabaseSync(dbPath);
+    } catch (diskErr) {
+      console.warn(`Failed to open SQLite database at ${dbPath}, falling back to :memory:`, diskErr);
+      db = new DatabaseSync(':memory:');
+    }
+  }
+
+  try {
+    db.exec('PRAGMA foreign_keys = ON;');
+  } catch {
+    // optional foreign keys pragma
+  }
+
+  // Gracefully attempt WAL mode, falling back to standard journal if WAL isn't supported on tmpfs
+  try {
+    db.exec('PRAGMA journal_mode = WAL;');
+  } catch {
+    try {
+      db.exec('PRAGMA journal_mode = DELETE;');
+    } catch {
+      // ignore
+    }
+  }
+
+  // Ensure tables exist on fresh environments while preserving existing rows
   db.exec(`
     CREATE TABLE IF NOT EXISTS profiles (
       id TEXT PRIMARY KEY,
@@ -133,28 +289,40 @@ export function getDb(): DatabaseSync {
     );
   `);
 
+  seedWordBankIfEmpty(db);
+
   dbInstance = db;
   return db;
 }
 
 export function kvGet<T>(key: string, fallback: T): T {
-  const db = getDb();
-  const row = db.prepare('SELECT value_json FROM kv_store WHERE key = ?').get(key) as
-    | { value_json: string }
-    | undefined;
-  if (!row) return fallback;
   try {
-    return JSON.parse(row.value_json) as T;
-  } catch {
+    const db = getDb();
+    const row = db.prepare('SELECT value_json FROM kv_store WHERE key = ?').get(key) as
+      | { value_json: string }
+      | undefined;
+    if (!row) return fallback;
+    try {
+      return JSON.parse(row.value_json) as T;
+    } catch {
+      return fallback;
+    }
+  } catch (err) {
+    console.warn(`kvGet fallback for key ${key}:`, err);
     return fallback;
   }
 }
 
 export function kvSet(key: string, value: unknown): void {
-  const db = getDb();
-  db.prepare(
-    `INSERT INTO kv_store (key, value_json, updated_at)
-     VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
-  ).run(key, JSON.stringify(value), new Date().toISOString());
+  try {
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO kv_store (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    ).run(key, JSON.stringify(value), new Date().toISOString());
+  } catch (err) {
+    console.warn(`kvSet error for key ${key}:`, err);
+  }
 }
+

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Check, Copy, Mic, Music2, Radio, Save, Sparkles, Trophy, Users, Volume2 } from 'lucide-react';
+import { Award, Check, Copy, Mic, Music2, Radio, Save, Sparkles, Trash2, Trophy, Users, Volume2 } from 'lucide-react';
 import { AVATAR_OPTIONS, getAvatarImage } from '../../shared/gameCatalog';
 import { apiRequest } from '../lib/apiClient';
 import {
@@ -29,6 +29,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
   const [accentColor, setAccentColor] = useState(profile.accentColor);
   const [radioAutoPlay, setRadioAutoPlay] = useState(profile.radioAutoPlay);
   const [radioJoinSound, setRadioJoinSound] = useState(profile.radioJoinSound || 'cb-chirp');
+  const [voiceToTextEnabled, setVoiceToTextEnabled] = useState(profile.voiceToTextEnabled ?? true);
   const [soundThemeFilter, setSoundThemeFilter] = useState<'All' | RadioSoundTheme>('All');
   const [previewingId, setPreviewingId] = useState<string | null>(null);
 
@@ -63,6 +64,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
           accentColor,
           radioAutoPlay,
           radioJoinSound,
+          voiceToTextEnabled,
         }),
       });
       onProfileUpdated(res.profile);
@@ -161,6 +163,19 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
     } catch (err) {
       setVoiceState('err');
       setVoiceFeedback(err instanceof Error ? err.message : 'Could not access microphone.');
+    }
+  };
+
+  const handleResetVoice = async () => {
+    try {
+      const res = await apiRequest<{ profile: UserProfile }>('/api/profile/voice-reset', {
+        method: 'POST',
+      });
+      onProfileUpdated(res.profile);
+      setVoiceState('idle');
+      setVoiceFeedback('Voice clip reset.');
+    } catch (err) {
+      setVoiceFeedback(err instanceof Error ? err.message : 'Could not reset voice.');
     }
   };
 
@@ -464,74 +479,137 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
           </div>
         </div>
 
-        {/* Train Your Own Voice (15s Voice Clone for Chat Read-Out) */}
-        <div className="border-t border-[#E5E3DC] pt-5 space-y-3">
+        {/* Dedicated Voice Trainer Section */}
+        <div className="border-t border-[#E5E3DC] pt-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Mic className="w-4 h-4 text-[#FF441F]" />
-              <span className="font-display font-bold text-sm text-[#121316]">
-                Train Your Voice (15s AI Voice Clone)
+              <span className="font-display font-bold text-base text-[#121316]">
+                Voice Trainer &amp; Voice-to-Text
               </span>
             </div>
-            <span className="text-[11px] font-mono text-[#64666E]">
-              {profile.voiceTrained ? 'Trained & Active' : 'Not Trained'}
+            <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-xl bg-[#F6F5F1] text-[#121316]">
+              {profile.voiceTrained ? 'Trained Voice Active' : 'No Voice Recorded'}
             </span>
           </div>
 
-          <div className="rounded-2xl bg-[#F6F5F1] border border-[#E5E3DC] p-4 space-y-3">
-            <p className="text-xs text-[#64666E] leading-relaxed">
-              Record a 15-second voice sample. Every text message you send in chat will automatically read out in your own trained voice using Gemini TTS! Friends will also hear your voice when texting you.
-            </p>
+          <div className="rounded-2xl bg-[#F6F5F1] border border-[#E5E3DC] p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-display font-bold text-sm text-[#121316]">
+                  Voice-to-Text Audio Rendering
+                </p>
+                <p className="text-xs text-[#64666E]">
+                  Automatically synthesize sent &amp; received text messages in your trained voice.
+                </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={voiceToTextEnabled}
+                  onChange={(e) => setVoiceToTextEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-[#D6D3C9] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#E5E3DC] after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#FF441F]" />
+              </label>
+            </div>
 
-            {profile.voiceStylePrompt && (
-              <p className="text-xs font-medium text-[#059669] bg-[#ECFDF5] border border-[#10B981]/30 rounded-xl px-3 py-2">
-                Active Voice Style: &ldquo;{profile.voiceStylePrompt}&rdquo;
-              </p>
-            )}
+            {/* Recorded Voice Clips Manager */}
+            <div className="border-t border-[#E5E3DC] pt-4 space-y-3">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-[#64666E]">
+                Recorded 15s Voice Sample &amp; Style
+              </span>
 
-            {voiceFeedback && (
-              <p
-                className={`text-xs font-medium px-3 py-2 rounded-xl ${
-                  voiceState === 'success'
-                    ? 'bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30'
-                    : voiceState === 'err'
-                      ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#DC2626]/30'
-                      : 'bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/30'
-                }`}
-              >
-                {voiceFeedback}
-              </p>
-            )}
+              {profile.voiceTrained ? (
+                <div className="bg-white border border-[#E5E3DC] rounded-2xl p-3 flex items-center justify-between gap-3 shadow-sm">
+                  <div className="min-w-0 flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#FF441F]/15 text-[#FF441F] flex items-center justify-center shrink-0">
+                      <Volume2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-display font-bold text-xs text-[#121316] truncate">
+                        Trained Voice Profile
+                      </p>
+                      <p className="text-[11px] text-[#64666E] truncate">
+                        {profile.voiceStylePrompt || 'Warm expressive voice'}
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="flex items-center gap-2">
-              {voiceState === 'recording' ? (
-                <button
-                  type="button"
-                  onClick={handleStopVoiceTrainingEarly}
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-display font-bold text-xs flex items-center justify-center gap-2 animate-pulse"
-                >
-                  <Mic className="w-4 h-4" />
-                  Recording... ({voiceSecs}s / 15s) — Tap to Finish
-                </button>
-              ) : voiceState === 'training' ? (
-                <button
-                  type="button"
-                  disabled
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#121316] text-white font-display font-bold text-xs flex items-center justify-center gap-2 opacity-75"
-                >
-                  <Sparkles className="w-4 h-4 animate-spin text-[#FF441F]" />
-                  Training Voice Persona with Gemini...
-                </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {profile.voiceClipSampleUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const aud = new Audio(profile.voiceClipSampleUrl);
+                          void aud.play().catch(() => {});
+                        }}
+                        title="Play recorded voice sample"
+                        className="min-w-[40px] min-h-[40px] rounded-xl bg-[#F6F5F1] hover:bg-[#ECEAE2] text-[#121316] flex items-center justify-center transition-colors"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleResetVoice()}
+                      title="Delete / Reset trained voice"
+                      className="min-w-[40px] min-h-[40px] rounded-xl text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleStartVoiceTraining()}
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#121316] hover:bg-[#FF441F] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors"
-                >
-                  <Mic className="w-4 h-4 text-[#FF441F]" />
-                  {profile.voiceTrained ? 'Re-record 15s Voice Sample' : 'Record 15s Voice Sample'}
-                </button>
+                <p className="text-xs text-[#64666E]">
+                  No voice clip recorded yet. Record a 15-second voice sample below to train your voice.
+                </p>
               )}
+
+              {voiceFeedback && (
+                <p
+                  className={`text-xs font-medium px-3 py-2 rounded-xl ${
+                    voiceState === 'success'
+                      ? 'bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30'
+                      : voiceState === 'err'
+                        ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#DC2626]/30'
+                        : 'bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/30'
+                  }`}
+                >
+                  {voiceFeedback}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                {voiceState === 'recording' ? (
+                  <button
+                    type="button"
+                    onClick={handleStopVoiceTrainingEarly}
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-display font-bold text-xs flex items-center justify-center gap-2 animate-pulse"
+                  >
+                    <Mic className="w-4 h-4" />
+                    Recording 15s sample... ({voiceSecs}s / 15s) — Tap to Finish
+                  </button>
+                ) : voiceState === 'training' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#121316] text-white font-display font-bold text-xs flex items-center justify-center gap-2 opacity-75"
+                  >
+                    <Sparkles className="w-4 h-4 animate-spin text-[#FF441F]" />
+                    Training Voice Persona with Gemini...
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleStartVoiceTraining()}
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#121316] hover:bg-[#FF441F] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Mic className="w-4 h-4 text-[#FF441F]" />
+                    {profile.voiceTrained ? 'Re-record 15s Voice Sample' : 'Record 15s Voice Sample'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

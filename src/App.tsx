@@ -159,9 +159,24 @@ export default function App() {
   if (bootError) {
     return (
       <div className="min-h-dvh bg-[#F6F5F1] flex items-center justify-center p-6">
-        <div className="bg-white border border-[#E5E3DC] rounded-3xl p-6 max-w-md text-center space-y-3">
-          <p className="font-display font-bold text-lg text-[#121316]">Connection Issue</p>
-          <p className="text-sm text-[#64666E]">{bootError}</p>
+        <div className="bg-white border border-[#E5E3DC] rounded-3xl p-6 max-w-md text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FF441F]/10 text-[#FF441F] flex items-center justify-center">
+            <Radio className="w-6 h-6 animate-pulse" />
+          </div>
+          <div>
+            <p className="font-display font-bold text-lg text-[#121316]">Connection Issue</p>
+            <p className="text-xs text-[#64666E] mt-1">{bootError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBootError(null);
+              window.location.reload();
+            }}
+            className="w-full py-2.5 bg-[#FF441F] text-white rounded-xl text-xs font-bold hover:bg-[#E03A17] active:scale-95 transition-all"
+          >
+            Retry Connection
+          </button>
         </div>
       </div>
     );
