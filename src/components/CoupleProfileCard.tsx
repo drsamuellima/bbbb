@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CalendarHeart, Check, Edit3, Flame, Heart, Sparkles, Trophy, Unlink, X } from 'lucide-react';
 import type { CoupleRelationshipProfile, CoupleRequestItem, FriendInfo } from '../../shared/social';
+import coupleEmblemImg from '../assets/images/couple_emblem_1795805120627.jpg';
 import { getAvatarImage } from '../utils/avatars';
 
 interface CoupleProfileCardProps {
@@ -97,7 +98,7 @@ export function CoupleProfileCard({
             <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-rose-200 bg-rose-50 shadow-xs">
               {!emblemFailed ? (
                 <img
-                  src="/src/assets/images/couple_emblem_1795805120627.jpg"
+                  src={coupleEmblemImg}
                   alt="Couple crest"
                   referrerPolicy="no-referrer"
                   onError={() => setEmblemFailed(true)}
@@ -163,21 +164,21 @@ export function CoupleProfileCard({
 
         {/* Shared Points Pool Metrics */}
         <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100 bg-white text-center tabular-nums">
-          <div className="p-3.5 sm:p-4">
-            <p className="text-[11px] font-semibold text-slate-500">Couple Points</p>
-            <p className="mt-1 font-mono text-2xl font-extrabold text-[#FF4E1A]">
+          <div className="p-2.5 sm:p-4">
+            <p className="text-[10px] font-semibold text-slate-500 sm:text-[11px]">Couple Points</p>
+            <p className="mt-0.5 font-mono text-xl font-extrabold text-[#FF4E1A] sm:mt-1 sm:text-2xl">
               {coupleProfile.combinedPoints}
             </p>
-            <p className="text-[10px] font-medium text-slate-400">Both scores pooled</p>
+            <p className="text-[10px] font-medium text-slate-400">Pooled</p>
           </div>
-          <div className="p-3.5 sm:p-4">
-            <p className="text-[11px] font-semibold text-slate-500">Days Together</p>
-            <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900">{daysTogether}</p>
-            <p className="text-[10px] font-medium text-slate-400">Since {coupleProfile.metDate}</p>
+          <div className="p-2.5 sm:p-4">
+            <p className="text-[10px] font-semibold text-slate-500 sm:text-[11px]">Days Together</p>
+            <p className="mt-0.5 font-mono text-xl font-extrabold text-slate-900 sm:mt-1 sm:text-2xl">{daysTogether}</p>
+            <p className="truncate text-[10px] font-medium text-slate-400">{coupleProfile.metDate}</p>
           </div>
-          <div className="p-3.5 sm:p-4">
-            <p className="text-[11px] font-semibold text-slate-500">Games Pooled</p>
-            <p className="mt-1 font-mono text-2xl font-extrabold text-rose-600">
+          <div className="p-2.5 sm:p-4">
+            <p className="text-[10px] font-semibold text-slate-500 sm:text-[11px]">Games Pooled</p>
+            <p className="mt-0.5 font-mono text-xl font-extrabold text-rose-600 sm:mt-1 sm:text-2xl">
               {coupleProfile.matchesPlayedTogether}
             </p>
             <p className="text-[10px] font-medium text-slate-400">Shared matches</p>

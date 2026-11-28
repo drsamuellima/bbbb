@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
 import type { CustomWordPack, Difficulty, GameMode, PlayerProfile, RoomSettings } from '../../shared/types';
 import { ProfileCustomizer } from './ProfileCustomizer';
+import { GameCoverArt } from './GameCoverArt';
 import { apiUrl, readJsonOrThrow } from '../utils/http';
 import type { SessionState } from '../hooks/useGameSocket';
 
@@ -97,16 +98,27 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
         <ArrowLeft className="h-4 w-4" /> Back
       </button>
 
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
-        <p className="text-xs font-bold tracking-wider text-[#FF4E1A] uppercase">WORD BATTLE Setup</p>
-        <h1 className="mt-1 font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
-          Create Private Match
-        </h1>
-        <p className="mt-1 text-sm text-slate-500">
-          2 Players · Configure rules, hints, and category before inviting your partner.
-        </p>
+      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xs">
+        <div className="relative h-36 w-full sm:h-44">
+          <GameCoverArt gameId="word_battle" alt="WORD BATTLE" className="h-full w-full" />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent"
+            aria-hidden="true"
+          />
+          <div className="absolute inset-x-6 bottom-4 sm:inset-x-8">
+            <p className="text-xs font-bold tracking-wider text-amber-300 uppercase">WORD BATTLE Setup</p>
+            <h1 className="mt-0.5 font-display text-2xl font-extrabold text-white sm:text-3xl">
+              Create Private Match
+            </h1>
+          </div>
+        </div>
 
-        <form onSubmit={handleSubmit} className="mt-7 grid gap-8 lg:grid-cols-2">
+        <div className="p-6 sm:p-8">
+          <p className="text-sm text-slate-500">
+            2 Players · Configure rules, hints, and category before inviting your partner.
+          </p>
+
+          <form onSubmit={handleSubmit} className="mt-6 grid gap-8 lg:grid-cols-2">
           {/* Player 1 Profile */}
           <div className="space-y-5">
             <h2 className="border-b border-slate-100 pb-2 font-display text-lg font-extrabold text-slate-900">
@@ -294,6 +306,7 @@ export function CreateRoomView({ session, onBack, onCreate }: CreateRoomViewProp
             </button>
           </div>
         </form>
+        </div>
       </div>
     </main>
   );

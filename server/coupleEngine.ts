@@ -23,11 +23,22 @@ import {
   type CoupleRoomConfig,
   type CoupleRoundHistoryEntry,
   type CoupleRoundPublicData,
+  type CrossyPlayerState,
+  type GolfPlayerState,
   type PublicCoupleRoomState,
   type SketchStroke,
   type StoryChainEntry,
   type StoryChainGenre,
 } from '../shared/coupleGames.ts';
+import {
+  CROSSY_COLS,
+  GOLF_HEIGHT,
+  GOLF_MAX_STROKES,
+  GOLF_WIDTH,
+  MINI_GOLF_COURSES,
+  generateCrossyCourse,
+  type CrossyCourseSpec,
+} from '../shared/arcadeGames.ts';
 import type { PlayerProfile } from '../shared/types.ts';
 import {
   EMOJI_CHARADES_PROMPTS,
@@ -139,6 +150,11 @@ interface InternalRoundState {
   storyEnded?: boolean;
   storyCompiled?: string | null;
   storyRuleReminder?: string | null;
+  // Arcade games (Crossy Hop & Mini Golf)
+  crossyCourse?: CrossyCourseSpec;
+  crossyStates?: Record<string, CrossyPlayerState>;
+  golfHoleIndex?: number;
+  golfStates?: Record<string, GolfPlayerState>;
   // Shared timestamps & outcomes
   roundStartedAtMs?: number | null;
   outcomeTitle?: string;
@@ -505,6 +521,50 @@ function buildRoundForGame(
         storyRuleReminder: null,
       };
     }
+    case 'crossy_hop': {
+      const seed = crypto.randomInt(100000, 999999);
+      const crossyCourse = generateCrossyCourse(seed, 24);
+      const crossyStates: Record<string, CrossyPlayerState> = {};
+      players.forEach((p, idx) => {
+        crossyStates[p.id] = {
+          x: idx === 0 ? 3 : 5,
+          y: 0,
+          maxRow: 0,
+          coins: 0,
+          status: 'alive',
+          finishedAtMs: null,
+        };
+      });
+      return {
+        ...base,
+        stage: 'ready',
+        actorPlayerId: null,
+        crossyCourse,
+        crossyStates,
+        syncStartedAtMs: null,
+      };
+    }
+    case 'mini_golf': {
+      const golfHoleIndex = (roundNumber - 1) % MINI_GOLF_COURSES.length;
+      const hole = MINI_GOLF_COURSES[golfHoleIndex];
+      const golfStates: Record<string, GolfPlayerState> = {};
+      players.forEach((p, idx) => {
+        golfStates[p.id] = {
+          x: hole.tee.x + (idx === 0 ? -12 : 12),
+          y: hole.tee.y,
+          strokes: 0,
+          sunk: false,
+          lastShotMs: null,
+        };
+      });
+      return {
+        ...base,
+        stage: 'playing',
+        actorPlayerId: null,
+        golfHoleIndex,
+        golfStates,
+      };
+    }
   }
 }
 
@@ -573,6 +633,10 @@ function redactRoundForViewer(
     storyCompiled: round.storyCompiled ?? null,
     storyRuleReminder: round.storyRuleReminder ?? null,
     storyAiAvailable: round.gameId === 'sentence_chain' ? isStoryAiConfigured() : undefined,
+    crossyCourse: round.crossyCourse,
+    crossyStates: round.crossyStates,
+    golfHoleIndex: round.golfHoleIndex,
+    golfStates: round.golfStates,
     roundStartedAtMs: round.roundStartedAtMs ?? null,
     outcomeTitle: round.outcomeTitle,
     outcomeDetail: round.outcomeDetail,
@@ -2204,6 +2268,230 @@ export async function handleCoupleGameAction(
       }
 
       throw new Error('Invalid Sentence Chain action.');
+    }
+
+    case 'crossy_hop': {
+      round.crossyStates = round.crossyStates ?? {};
+      const totalRows = round.crossyCourse?.totalRows ?? 24;
+
+      if (action.kind === 'start_arcade_round') {
+        if (round.stage === 'ready') {
+          round.stage = 'running';
+          round.syncStartedAtMs = Date.now();
+          saveRoundState(room, meta, 'active', `${caller.display_name} started the Crossy Hop race!`);
+        }
+        return;
+      }
+
+      if (action.kind === 'crossy_step') {
+        if (round.stage === 'ready') {
+          round.stage = 'running';
+          round.syncStartedAtMs = Date.now();
+        }
+        const prev = round.crossyStates[caller.id] ?? {
+          x: caller.seat === 1 ? 3 : 5,
+          y: 0,
+          maxRow: 0,
+          coins: 0,
+          status: 'alive' as const,
+          finishedAtMs: null,
+        };
+        if (prev.status !== 'alive') {
+          return;
+        }
+
+        const clampedX = Math.max(0, Math.min(CROSSY_COLS - 1, Math.round(action.x)));
+        const clampedY = Math.max(0, Math.min(totalRows, Math.round(action.y)));
+        const nextCoins = Math.max(prev.coins, Math.min(8, Math.floor(action.coins || 0)));
+        const nextStatus =
+          clampedY >= totalRows ? 'finished' : action.status;
+
+        round.crossyStates[caller.id] = {
+          x: clampedX,
+          y: clampedY,
+          maxRow: Math.max(prev.maxRow, clampedY),
+          coins: nextCoins,
+          status: nextStatus,
+          finishedAtMs: nextStatus !== 'alive' ? Date.now() : null,
+        };
+
+        const myS = round.crossyStates[caller.id];
+        const oppS = round.crossyStates[opponent.id] ?? {
+          x: opponent.seat === 1 ? 3 : 5,
+          y: 0,
+          maxRow: 0,
+          coins: 0,
+          status: 'alive' as const,
+          finishedAtMs: null,
+        };
+
+        if (myS.status !== 'alive' && oppS.status !== 'alive') {
+          const myCoinBonus = Math.min(2, myS.coins >= 2 ? 1 : 0);
+          const oppCoinBonus = Math.min(2, oppS.coins >= 2 ? 1 : 0);
+
+          let myPts = myCoinBonus;
+          let oppPts = oppCoinBonus;
+          let aligned = false;
+
+          if (myS.status === 'finished' && oppS.status === 'finished') {
+            const diff = Math.abs((myS.finishedAtMs ?? 0) - (oppS.finishedAtMs ?? 0));
+            if (diff <= 300) {
+              myPts += 3;
+              oppPts += 3;
+              aligned = true;
+              awardPlayer(caller.id, myPts, false, true);
+              awardPlayer(opponent.id, oppPts, false, true);
+              round.outcomeTitle = 'Photo-Finish Sync!';
+              round.outcomeDetail = `Both crossed the finish line together! (${caller.display_name} ${myS.coins}🪙 · ${opponent.display_name} ${oppS.coins}🪙)`;
+            } else if ((myS.finishedAtMs ?? 0) < (oppS.finishedAtMs ?? 0)) {
+              myPts += 4;
+              oppPts += 1;
+              awardPlayer(caller.id, myPts, true, false);
+              awardPlayer(opponent.id, oppPts, false, false);
+              round.outcomeTitle = `${caller.display_name} Crossed First!`;
+              round.outcomeDetail = `Both finished! ${caller.display_name} +${myPts} pts · ${opponent.display_name} +${oppPts} pts`;
+            } else {
+              myPts += 1;
+              oppPts += 4;
+              awardPlayer(caller.id, myPts, false, false);
+              awardPlayer(opponent.id, oppPts, true, false);
+              round.outcomeTitle = `${opponent.display_name} Crossed First!`;
+              round.outcomeDetail = `Both finished! ${opponent.display_name} +${oppPts} pts · ${caller.display_name} +${myPts} pts`;
+            }
+          } else if (myS.status === 'finished') {
+            myPts += 4;
+            awardPlayer(caller.id, myPts, true, false);
+            if (oppPts > 0) awardPlayer(opponent.id, oppPts, false, false);
+            round.outcomeTitle = `${caller.display_name} Reached the Finish!`;
+            round.outcomeDetail = `${opponent.display_name} wiped out at lane ${oppS.maxRow}/${totalRows}.`;
+          } else if (oppS.status === 'finished') {
+            oppPts += 4;
+            if (myPts > 0) awardPlayer(caller.id, myPts, false, false);
+            awardPlayer(opponent.id, oppPts, true, false);
+            round.outcomeTitle = `${opponent.display_name} Reached the Finish!`;
+            round.outcomeDetail = `${caller.display_name} wiped out at lane ${myS.maxRow}/${totalRows}.`;
+          } else if (myS.maxRow > oppS.maxRow) {
+            myPts += 3;
+            awardPlayer(caller.id, myPts, true, false);
+            if (oppPts > 0) awardPlayer(opponent.id, oppPts, false, false);
+            round.outcomeTitle = `${caller.display_name} Hopped Furthest!`;
+            round.outcomeDetail = `Lane ${myS.maxRow} vs Lane ${oppS.maxRow} before traffic caught up.`;
+          } else if (oppS.maxRow > myS.maxRow) {
+            oppPts += 3;
+            if (myPts > 0) awardPlayer(caller.id, myPts, false, false);
+            awardPlayer(opponent.id, oppPts, true, false);
+            round.outcomeTitle = `${opponent.display_name} Hopped Furthest!`;
+            round.outcomeDetail = `Lane ${oppS.maxRow} vs Lane ${myS.maxRow} before traffic caught up.`;
+          } else {
+            myPts += 2;
+            oppPts += 2;
+            aligned = true;
+            awardPlayer(caller.id, myPts, false, true);
+            awardPlayer(opponent.id, oppPts, false, true);
+            round.outcomeTitle = `Matched Wipeout at Lane ${myS.maxRow}!`;
+            round.outcomeDetail = 'Same lane, same moment — +2 Sync pts each!';
+          }
+
+          round.pointsAwarded = { [caller.id]: myPts, [opponent.id]: oppPts };
+          finalizeRoundOutcome(room, meta, round.outcomeTitle, aligned);
+          return;
+        }
+
+        const stepSummary =
+          myS.status === 'finished'
+            ? `${caller.display_name} crossed the finish line!`
+            : myS.status === 'crashed'
+              ? `${caller.display_name} wiped out at lane ${myS.maxRow}!`
+              : `${caller.display_name} hopped to lane ${myS.y}/${totalRows}`;
+        saveRoundState(room, meta, 'active', stepSummary);
+        return;
+      }
+
+      throw new Error('Invalid Crossy Hop action.');
+    }
+
+    case 'mini_golf': {
+      if (action.kind !== 'golf_putt') throw new Error('Invalid Mini Golf action.');
+      round.golfStates = round.golfStates ?? {};
+      const holeIdx = round.golfHoleIndex ?? 0;
+      const hole = MINI_GOLF_COURSES[holeIdx] ?? MINI_GOLF_COURSES[0];
+
+      const prev = round.golfStates[caller.id] ?? {
+        x: hole.tee.x,
+        y: hole.tee.y,
+        strokes: 0,
+        sunk: false,
+        lastShotMs: null,
+      };
+      if (prev.sunk) {
+        return;
+      }
+
+      const nextStrokes = Math.min(
+        GOLF_MAX_STROKES,
+        Math.max(prev.strokes + 1, Math.floor(action.strokes || prev.strokes + 1))
+      );
+      const isSunk = Boolean(action.sunk) || nextStrokes >= GOLF_MAX_STROKES;
+      const clampedX = Math.max(12, Math.min(GOLF_WIDTH - 12, Number(action.x) || hole.cup.x));
+      const clampedY = Math.max(12, Math.min(GOLF_HEIGHT - 12, Number(action.y) || hole.cup.y));
+
+      round.golfStates[caller.id] = {
+        x: isSunk ? hole.cup.x : Number(clampedX.toFixed(1)),
+        y: isSunk ? hole.cup.y : Number(clampedY.toFixed(1)),
+        strokes: nextStrokes,
+        sunk: isSunk,
+        lastShotMs: Date.now(),
+      };
+
+      const myS = round.golfStates[caller.id];
+      const oppS = round.golfStates[opponent.id];
+
+      if (myS.sunk && oppS?.sunk) {
+        const myAce = myS.strokes === 1 ? 2 : 0;
+        const oppAce = oppS.strokes === 1 ? 2 : 0;
+        let myPts = myAce;
+        let oppPts = oppAce;
+        let aligned = false;
+
+        if (myS.strokes < oppS.strokes) {
+          myPts += 4;
+          oppPts += oppS.strokes <= hole.par ? 1 : 0;
+          awardPlayer(caller.id, myPts, true, false);
+          if (oppPts > 0) awardPlayer(opponent.id, oppPts, false, false);
+          round.outcomeTitle = `${caller.display_name} Wins ${hole.name}!`;
+        } else if (oppS.strokes < myS.strokes) {
+          oppPts += 4;
+          myPts += myS.strokes <= hole.par ? 1 : 0;
+          if (myPts > 0) awardPlayer(caller.id, myPts, false, false);
+          awardPlayer(opponent.id, oppPts, true, false);
+          round.outcomeTitle = `${opponent.display_name} Wins ${hole.name}!`;
+        } else {
+          aligned = true;
+          const parBonus = myS.strokes <= hole.par ? 1 : 0;
+          myPts += 2 + parBonus;
+          oppPts += 2 + parBonus;
+          awardPlayer(caller.id, myPts, false, true);
+          awardPlayer(opponent.id, oppPts, false, true);
+          round.outcomeTitle = myS.strokes <= hole.par ? `Synced Birdie/Par on ${hole.name}!` : `Tied ${hole.name}!`;
+        }
+
+        round.pointsAwarded = { [caller.id]: myPts, [opponent.id]: oppPts };
+        round.outcomeDetail =
+          `${caller.display_name}: ${myS.strokes} strokes · ${opponent.display_name}: ${oppS.strokes} strokes (Par ${hole.par})` +
+          (myAce || oppAce ? ' · Hole-in-One Ace Bonus (+2)!' : '');
+        finalizeRoundOutcome(room, meta, round.outcomeTitle, aligned);
+        return;
+      }
+
+      saveRoundState(
+        room,
+        meta,
+        'active',
+        isSunk
+          ? `${caller.display_name} sank the putt in ${nextStrokes}!`
+          : `${caller.display_name} putted (stroke ${nextStrokes})`
+      );
+      return;
     }
   }
 }

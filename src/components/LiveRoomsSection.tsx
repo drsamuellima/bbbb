@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { LogIn, Radio, RefreshCw, Users } from 'lucide-react';
+import { COUPLE_GAMES_CATALOG } from '../../shared/coupleGames';
 import type { LiveRoomListing } from '../../shared/social';
 import { getAvatarImage } from '../utils/avatars';
+import { GameCoverArt, type AnyGameId } from './GameCoverArt';
 
 interface LiveRoomsSectionProps {
   rooms: LiveRoomListing[];
@@ -119,21 +121,39 @@ export function LiveRoomsSection({ rooms, onRefresh, onJoinRoom, compact = false
             <Users className="mx-auto h-7 w-7 text-slate-400" />
             <p className="mt-2 text-sm font-bold text-slate-700">No live rooms open right now.</p>
             <p className="mt-1 text-xs text-slate-500">
-              Start a WORD BATTLE room or any of the 16 relationship &amp; story games from Find Game to appear here live.
+              Start a WORD BATTLE room or any of the {COUPLE_GAMES_CATALOG.length} relationship, arcade &amp; story games from Find Game to appear here live.
             </p>
           </div>
         ) : (
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             {displayedRooms.map((item) => {
               const isOpen = item.status === 'waiting' && item.playerCount < 2;
+              const coverId: AnyGameId =
+                item.kind === 'word_battle'
+                  ? 'word_battle'
+                  : COUPLE_GAMES_CATALOG.find((g) => g.title === item.title)?.id ?? 'would_you_rather';
               return (
                 <div
                   key={`${item.kind}-${item.roomCode}`}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-[#FAFAFB] p-4 transition-colors hover:border-[#FF4E1A]/40"
+                  className="flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-[#FAFAFB] transition-colors hover:border-[#FF4E1A]/40"
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="relative h-24 w-full">
+                      <GameCoverArt gameId={coverId} alt={item.title} className="h-full w-full" />
+                      <div
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent"
+                        aria-hidden="true"
+                      />
+                      <span className="absolute top-2.5 right-3 rounded-lg bg-slate-950/65 px-2 py-0.5 font-mono text-[11px] font-extrabold tracking-wider text-white backdrop-blur-xs">
+                        {item.roomCode}
+                      </span>
+                      <p className="absolute inset-x-3 bottom-2 truncate font-display text-sm font-extrabold text-white">
+                        {item.title}
+                      </p>
+                    </div>
+
+                    <div className="p-4 pb-3">
+                      <div className="flex items-center gap-2.5">
                         <img
                           src={getAvatarImage(item.hostAvatar)}
                           alt={item.hostName}
@@ -144,18 +164,11 @@ export function LiveRoomsSection({ rooms, onRefresh, onJoinRoom, compact = false
                           <p className="truncate text-xs text-slate-500">{item.hostLocation}</p>
                         </div>
                       </div>
-                      <span className="shrink-0 font-mono text-xs font-extrabold tracking-wider text-slate-500">
-                        {item.roomCode}
-                      </span>
-                    </div>
-
-                    <div className="mt-3">
-                      <p className="truncate font-display text-sm font-extrabold text-slate-900">{item.title}</p>
-                      <p className="mt-0.5 truncate text-xs text-slate-500 capitalize">{item.subtitle}</p>
+                      <p className="mt-2 truncate text-xs text-slate-500 capitalize">{item.subtitle}</p>
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 px-4 py-3">
                     <span
                       className={`text-xs font-bold ${
                         isOpen ? 'text-emerald-600' : 'text-amber-600'

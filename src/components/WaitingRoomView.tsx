@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, LogOut, Play, Share2 } from 'lucide-react';
 import type { RoomChatMessage, RoomRelationshipSnapshot } from '../../shared/social';
 import type { PublicRoomState } from '../../shared/types';
+import { GameCoverArt } from './GameCoverArt';
 import { InGameSocialPanel } from './InGameSocialPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 
@@ -68,28 +69,34 @@ export function WaitingRoomView({
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-6">
-          <div>
-            <p className="text-xs font-bold tracking-wider text-[#FF4E1A] uppercase">Private Lobby</p>
-            <h1 className="mt-1 font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
-              {player2 ? 'Both players ready!' : 'Waiting for Player 2'}
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              {room.settings.categoryLabel} · {room.settings.difficulty} ·{' '}
-              {room.settings.totalRounds ? `${room.settings.totalRounds} rounds` : 'Unlimited rounds'} ·{' '}
-              {room.settings.maxHints} hints max
-            </p>
-          </div>
-
+      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xs">
+        <div className="relative h-36 w-full sm:h-40">
+          <GameCoverArt gameId="word_battle" alt="WORD BATTLE" className="h-full w-full" />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent"
+            aria-hidden="true"
+          />
           <button
             type="button"
             onClick={onLeave}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-2xl border border-slate-200 bg-[#FAFAFB] px-3.5 py-2 text-xs font-bold text-slate-700 hover:border-slate-300 hover:text-slate-900"
+            className="absolute top-4 right-4 flex min-h-[38px] items-center gap-1.5 rounded-2xl bg-white/90 px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-white hover:text-slate-950"
           >
             <LogOut className="h-3.5 w-3.5" /> Leave Room
           </button>
+          <div className="absolute inset-x-6 bottom-4 sm:inset-x-8">
+            <p className="text-xs font-bold tracking-wider text-amber-300 uppercase">Private Lobby · WORD BATTLE</p>
+            <h1 className="mt-0.5 font-display text-2xl font-extrabold text-white sm:text-3xl">
+              {player2 ? 'Both players ready!' : 'Waiting for Player 2'}
+            </h1>
+          </div>
         </div>
+
+        <div className="p-6 sm:p-8">
+          <p className="border-b border-slate-100 pb-4 text-sm text-slate-500">
+            {room.settings.categoryLabel} · {room.settings.difficulty} ·{' '}
+            {room.settings.totalRounds ? `${room.settings.totalRounds} rounds` : 'Unlimited rounds'} ·{' '}
+            {room.settings.maxHints} hints max
+          </p>
 
         {/* Invitation Code & Shareable Link */}
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -195,6 +202,7 @@ export function WaitingRoomView({
               Waiting for {player1?.displayName ?? 'host'} to start the match...
             </p>
           )}
+        </div>
         </div>
       </div>
     </main>

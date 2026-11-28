@@ -21,6 +21,7 @@ import type { SessionState } from '../hooks/useGameSocket';
 import { getAvatarImage } from '../utils/avatars';
 import { readJsonOrThrow } from '../utils/http';
 import { calculateDaysTogether, formatMetDateLabel } from './CoupleProfileCard';
+import { GameCoverArt } from './GameCoverArt';
 import type { AppScreen } from './TopBar';
 
 interface LandingViewProps {
@@ -42,18 +43,30 @@ const SPOTLIGHT_CARDS: Array<{
   title: string;
   subtitle: string;
   category: string;
-  image: string;
-  gradient: string;
   accentText: string;
 }> = [
+  {
+    kind: 'couple_game',
+    gameId: 'crossy_hop',
+    title: 'Crossy Hop Dash',
+    subtitle: 'Dodge traffic, ride logs & sprint 24 live lanes',
+    category: 'Arcade',
+    accentText: 'New 2P Arcade',
+  },
+  {
+    kind: 'couple_game',
+    gameId: 'mini_golf',
+    title: 'Pocket Mini Golf',
+    subtitle: 'Slingshot 5 obstacle holes with bumpers & boost pads',
+    category: 'Arcade',
+    accentText: 'New 2P Physics',
+  },
   {
     kind: 'word_battle',
     title: 'Word Battle',
     subtitle: 'Secret word duel · 330+ clues & trivia checks',
     category: 'Word Duel',
-    image: '/src/assets/images/spotlight_word_battle_1795805118902.jpg',
-    gradient: 'from-slate-900 via-slate-800 to-[#3B1D14]',
-    accentText: 'Flagship 2P Duel',
+    accentText: 'Flagship Duel',
   },
   {
     kind: 'couple_game',
@@ -61,9 +74,7 @@ const SPOTLIGHT_CARDS: Array<{
     title: 'Sentence Chain',
     subtitle: 'Co-write a story one line at a time — Solo AI or 2P',
     category: 'Storytelling',
-    image: '/src/assets/images/spotlight_sentence_chain_1795819899561.jpg',
-    gradient: 'from-[#2A1F3D] via-[#3A274A] to-[#1D1B30]',
-    accentText: 'New Mode',
+    accentText: 'Co-Author',
   },
   {
     kind: 'couple_game',
@@ -71,8 +82,6 @@ const SPOTLIGHT_CARDS: Array<{
     title: 'Couple Wavelength',
     subtitle: 'Guide your partner on a live 0–100 spectrum dial',
     category: 'Mind Meld',
-    image: '/src/assets/images/spotlight_wavelength_1795805119546.jpg',
-    gradient: 'from-[#1F2437] via-[#2D3250] to-[#424769]',
     accentText: 'Top Pick',
   },
   {
@@ -81,32 +90,21 @@ const SPOTLIGHT_CARDS: Array<{
     title: 'Four-in-a-Row',
     subtitle: 'Tactical 7×6 gravity disc showdown together',
     category: 'Strategy',
-    image: '/src/assets/images/spotlight_connect_four_1795805120061.jpg',
-    gradient: 'from-[#1B2A4A] via-[#243B67] to-[#1D2D44]',
     accentText: 'Classic',
-  },
-  {
-    kind: 'couple_game',
-    gameId: 'heartbeat_sync',
-    title: 'Heartbeat Sync',
-    subtitle: 'Blind chrono pulse — lock within 0.25s together',
-    category: 'Reflex',
-    image: '/src/assets/images/spotlight_heartbeat_1795805119927.jpg',
-    gradient: 'from-[#3D1C26] via-[#592330] to-[#2B1721]',
-    accentText: 'Reflex',
   },
 ];
 
 const TRENDING_IDS: CoupleGameId[] = [
+  'crossy_hop',
+  'mini_golf',
   'sentence_chain',
   'would_you_rather',
   'sketch_guess',
-  'emoji_charades',
-  'tic_tac_toe',
   'memory_match',
 ];
 
 const TRENDING_ACCENTS: Record<string, string> = {
+  Arcade: 'text-emerald-600',
   Connection: 'text-[#FF4E1A]',
   Creative: 'text-blue-600',
   Strategy: 'text-emerald-600',
@@ -128,7 +126,6 @@ export function LandingView({
 }: LandingViewProps) {
   const [searchInput, setSearchInput] = useState('');
   const [stats, setStats] = useState<PlayerCareerStats | null>(null);
-  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
@@ -264,9 +261,9 @@ export function LandingView({
           </button>
         </div>
 
-        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-5">
+        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
           {SPOTLIGHT_CARDS.map((card) => {
-            const imgBroken = Boolean(brokenImages[card.title]);
+            const artId = card.kind === 'word_battle' ? 'word_battle' : (card.gameId ?? 'would_you_rather');
             return (
               <div
                 key={card.title}
@@ -284,32 +281,26 @@ export function LandingView({
                     else if (card.gameId) onQuickSelectCoupleGame(card.gameId);
                   }
                 }}
-                className={`group relative flex min-h-[240px] w-[78vw] max-w-[310px] shrink-0 cursor-pointer snap-start flex-col justify-between overflow-hidden rounded-3xl bg-gradient-to-br ${card.gradient} p-5 text-white shadow-[0_12px_28px_rgba(15,23,42,0.16)] transition-transform duration-150 hover:-translate-y-0.5 sm:w-auto sm:max-w-none`}
+                className="group relative flex min-h-[220px] w-[78vw] max-w-[320px] shrink-0 cursor-pointer snap-start flex-col justify-between overflow-hidden rounded-3xl bg-slate-900 p-5 text-white shadow-[0_12px_28px_rgba(15,23,42,0.16)] transition-transform duration-150 hover:-translate-y-0.5 sm:w-auto sm:max-w-none"
               >
-                {!imgBroken && (
-                  <img
-                    src={card.image}
-                    alt={`${card.title} artwork`}
-                    referrerPolicy="no-referrer"
-                    onError={() => setBrokenImages((prev) => ({ ...prev, [card.title]: true }))}
-                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                )}
+                <div className="absolute inset-0 transition-transform duration-300 group-hover:scale-105">
+                  <GameCoverArt gameId={artId} alt={`${card.title} artwork`} className="h-full w-full" />
+                </div>
                 <div
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/45 to-slate-950/30"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/45 to-slate-950/25"
                   aria-hidden="true"
                 />
 
-                <div className="relative z-10 flex items-center justify-between text-xs font-bold text-white/90">
+                <div className="relative z-10 flex items-center justify-between text-xs font-bold text-white/95">
                   <span className="text-amber-300">{card.accentText}</span>
                   <span>{card.category}</span>
                 </div>
 
                 <div className="relative z-10 mt-auto pt-10">
-                  <h3 className="font-display text-2xl font-extrabold tracking-tight text-white">
+                  <h3 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                     {card.title}
                   </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-white/85">{card.subtitle}</p>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/85">{card.subtitle}</p>
 
                   <div className="mt-4 flex items-center justify-between gap-3">
                     <span className="text-xs font-semibold text-white/80">2 Players · Live</span>
@@ -324,7 +315,7 @@ export function LandingView({
         </div>
       </section>
 
-      {/* Trending Relationship Games (Zero-pill clean editorial cards) */}
+      {/* Trending Games with Crisp 16:9 Picture Headers */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 font-display text-lg font-extrabold text-slate-900">
@@ -347,18 +338,24 @@ export function LandingView({
                 key={g.id}
                 type="button"
                 onClick={() => onQuickSelectCoupleGame(g.id)}
-                className="flex flex-col justify-between rounded-3xl border border-slate-200/80 bg-white p-4 text-left shadow-xs transition-all hover:border-[#FF4E1A]/50 hover:shadow-md active:scale-[0.98]"
+                className="group flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-white text-left shadow-xs transition-all hover:border-[#FF4E1A]/50 hover:shadow-md active:scale-[0.98]"
               >
-                <div>
-                  <span className={`block text-[11px] font-extrabold tracking-wide uppercase ${accent}`}>
-                    {g.category}
-                  </span>
-                  <h3 className="mt-2 font-display text-sm leading-snug font-extrabold text-slate-900">
-                    {g.title}
-                  </h3>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-500">{g.mechanicLabel}</p>
+                <div className="w-full">
+                  <GameCoverArt
+                    gameId={g.id}
+                    alt={g.title}
+                    className="aspect-[16/9] w-full transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="p-3.5 pb-2">
+                    <span className={`block text-[10px] font-extrabold tracking-wide uppercase ${accent}`}>
+                      {g.category}
+                    </span>
+                    <h3 className="mt-1 line-clamp-1 font-display text-sm leading-snug font-extrabold text-slate-900">
+                      {g.title}
+                    </h3>
+                  </div>
                 </div>
-                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-bold text-[#FF4E1A]">
+                <div className="flex items-center justify-between border-t border-slate-100 px-3.5 py-2.5 text-[11px] font-bold text-[#FF4E1A]">
                   <span className="font-mono tabular-nums">
                     {g.defaultRounds}{g.id === 'sentence_chain' ? 'T' : 'R'}
                   </span>

@@ -18,6 +18,11 @@
     background-color: #FAFAFB;
     color: #111827;
     color-scheme: light;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, [role="button"] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {

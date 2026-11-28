@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, CheckCircle2, Heart, Play, Sparkles, Swords } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Play, Sparkles } from 'lucide-react';
 import {
   COUPLE_GAMES_CATALOG,
   type CoupleDeckTheme,
@@ -9,6 +9,7 @@ import {
 import type { PartyLobbyState } from '../../shared/social';
 import type { Difficulty, GameMode, RoomSettings } from '../../shared/types';
 import { getAvatarImage } from '../utils/avatars';
+import { GameCoverArt } from './GameCoverArt';
 
 const WORD_BATTLE_CATEGORIES = [
   'Random',
@@ -139,13 +140,13 @@ export function PartyLobbyView({
           <button
             type="button"
             onClick={() => void onUpdateSelection({ selectedKind: 'word_battle' })}
-            className={`flex items-center gap-3 rounded-2xl border-2 p-4 text-left transition-colors ${
+            className={`flex items-center gap-3.5 rounded-2xl border-2 p-3 text-left transition-colors ${
               lobby.selectedKind === 'word_battle'
                 ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900'
                 : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300'
             }`}
           >
-            <Swords className="h-6 w-6 shrink-0 text-[#FF4E1A]" />
+            <GameCoverArt gameId="word_battle" alt="Word Battle" className="h-14 w-20 shrink-0 rounded-xl" />
             <div>
               <p className="font-display text-base font-extrabold text-slate-900">WORD BATTLE</p>
               <p className="text-xs text-slate-500">Real-time competitive word deduction</p>
@@ -155,18 +156,22 @@ export function PartyLobbyView({
           <button
             type="button"
             onClick={() => void onUpdateSelection({ selectedKind: 'couple_game' })}
-            className={`flex items-center gap-3 rounded-2xl border-2 p-4 text-left transition-colors ${
+            className={`flex items-center gap-3.5 rounded-2xl border-2 p-3 text-left transition-colors ${
               lobby.selectedKind === 'couple_game'
                 ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900'
                 : 'border-slate-200 bg-[#FAFAFB] text-slate-600 hover:border-slate-300'
             }`}
           >
-            <Heart className="h-6 w-6 shrink-0 text-[#FF4E1A]" />
+            <GameCoverArt
+              gameId={selectedCoupleDef.id}
+              alt={selectedCoupleDef.title}
+              className="h-14 w-20 shrink-0 rounded-xl"
+            />
             <div>
               <p className="font-display text-base font-extrabold text-slate-900">
-                {COUPLE_GAMES_CATALOG.length} Relationship &amp; Story Games
+                {COUPLE_GAMES_CATALOG.length} Couple &amp; Arcade Games
               </p>
-              <p className="text-xs text-slate-500">Sentence Chain, Wavelength, Sketch, Connect 4, Heartbeat Sync &amp; more</p>
+              <p className="text-xs text-slate-500">Crossy Hop, Mini Golf, Sentence Chain, Wavelength &amp; more</p>
             </div>
           </button>
         </div>
@@ -254,7 +259,7 @@ export function PartyLobbyView({
           </div>
         ) : (
           <div className="mt-6 space-y-5 border-t border-slate-100 pt-6">
-            <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
               {COUPLE_GAMES_CATALOG.map((g) => {
                 const selected = g.id === lobby.selectedCoupleGameId;
                 return (
@@ -267,25 +272,35 @@ export function PartyLobbyView({
                         coupleTotalRounds: g.defaultRounds,
                       })
                     }
-                    className={`rounded-2xl border-2 px-3 py-2.5 text-left transition-colors ${
+                    className={`overflow-hidden rounded-2xl border-2 text-left transition-all ${
                       selected
-                        ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900'
+                        ? 'border-[#FF4E1A] bg-[#FFF3EE] text-slate-900 shadow-xs'
                         : 'border-slate-200 bg-[#FAFAFB] text-slate-700 hover:border-slate-300'
                     }`}
                   >
-                    <span className={`block text-[11px] font-semibold ${selected ? 'text-[#FF4E1A]' : 'text-slate-400'}`}>
-                      {String(g.number).padStart(2, '0')}. {g.category}
-                    </span>
-                    <span className="mt-0.5 block truncate font-display text-xs font-extrabold">{g.title}</span>
+                    <GameCoverArt gameId={g.id} alt={g.title} className="aspect-[16/9] w-full" />
+                    <div className="px-3 py-2">
+                      <span className={`block text-[10px] font-bold ${selected ? 'text-[#FF4E1A]' : 'text-slate-400'}`}>
+                        {String(g.number).padStart(2, '0')}. {g.category}
+                      </span>
+                      <span className="mt-0.5 block truncate font-display text-xs font-extrabold">{g.title}</span>
+                    </div>
                   </button>
                 );
               })}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-[#FAFAFB] p-4">
-              <div className="max-w-lg">
-                <p className="font-display text-sm font-extrabold text-slate-900">{selectedCoupleDef.title}</p>
-                <p className="mt-1 text-xs text-slate-500">{selectedCoupleDef.howToPlay}</p>
+              <div className="flex max-w-lg items-center gap-3.5">
+                <GameCoverArt
+                  gameId={selectedCoupleDef.id}
+                  alt={selectedCoupleDef.title}
+                  className="hidden h-16 w-24 shrink-0 rounded-xl sm:block"
+                />
+                <div>
+                  <p className="font-display text-sm font-extrabold text-slate-900">{selectedCoupleDef.title}</p>
+                  <p className="mt-1 text-xs text-slate-500">{selectedCoupleDef.howToPlay}</p>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">

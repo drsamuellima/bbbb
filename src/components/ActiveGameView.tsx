@@ -124,15 +124,15 @@ export function ActiveGameView({
   }
 
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-4 px-3 py-4 sm:gap-5 sm:px-6 sm:py-6">
+    <main className="mx-auto flex max-w-5xl flex-col gap-3 px-2.5 py-3 sm:gap-5 sm:px-6 sm:py-6">
       {/* Top Match Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs sm:text-sm">
-        <div className="flex items-center gap-3 text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-xs sm:gap-3 sm:px-4 sm:py-2.5 sm:text-sm">
+        <div className="flex items-center gap-2 text-slate-600 sm:gap-3">
           <span className="font-mono font-bold text-slate-900">Room {room.roomCode}</span>
           <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="tabular-nums font-semibold">
-            Round {round.roundNumber}
-            {room.settings.totalRounds ? ` / ${room.settings.totalRounds}` : ' · Unlimited'}
+            R{round.roundNumber}
+            {room.settings.totalRounds ? `/${room.settings.totalRounds}` : ' · ∞'}
           </span>
           <span aria-hidden="true" className="hidden sm:inline text-slate-300">·</span>
           <span className="hidden sm:inline capitalize text-slate-500">
@@ -140,7 +140,7 @@ export function ActiveGameView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5">
           {secondsLeft !== null && (
             <span
               className={`flex items-center gap-1 font-mono font-bold tabular-nums ${
@@ -180,13 +180,13 @@ export function ActiveGameView({
             onClick={onEndMatch}
             className="min-h-[36px] rounded-xl border border-slate-200 bg-[#FAFAFB] px-3 py-1 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:text-slate-900"
           >
-            End Match
+            End
           </button>
         </div>
       </div>
 
       {/* Live Scoreboard + Turn Indicator */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-4">
         {[p1, p2].map((player, idx) => {
           if (!player) return null;
           const isTurn = room.currentPlayerId === player.id;
@@ -194,7 +194,7 @@ export function ActiveGameView({
           return (
             <div
               key={player.id}
-              className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-3.5 shadow-xs transition-colors sm:p-4 ${
+              className={`flex items-center justify-between gap-2 rounded-2xl border bg-white p-2.5 shadow-xs transition-colors sm:gap-3 sm:p-4 ${
                 isTurn
                   ? idx === 0
                     ? 'border-[#FF4E1A] bg-[#FFF9F6]'
@@ -202,28 +202,28 @@ export function ActiveGameView({
                   : 'border-slate-200'
               }`}
             >
-              <div className="flex min-w-0 items-center gap-3">
-                <PlayerAvatar avatarId={player.avatar} name={player.displayName} size="md" highlighted={isTurn} />
+              <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                <PlayerAvatar avatarId={player.avatar} name={player.displayName} size="sm" highlighted={isTurn} />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                  <div className="flex items-center gap-1">
+                    <span className="truncate font-display text-xs font-bold text-slate-900 sm:text-base">
                       {player.displayName}
                     </span>
-                    {isSelf && <span className="text-xs text-slate-400">(You)</span>}
+                    {isSelf && <span className="hidden text-xs text-slate-400 sm:inline">(You)</span>}
                   </div>
-                  <p className="truncate text-xs text-slate-500">
+                  <p className="truncate text-[10px] text-slate-500 sm:text-xs">
                     {player.locationLabel}
                     {!player.connected && ' · Offline'}
                   </p>
-                  <p className={`mt-0.5 text-xs font-bold ${isTurn ? 'text-[#FF4E1A]' : 'text-slate-400'}`}>
+                  <p className={`mt-0.5 text-[11px] font-bold sm:text-xs ${isTurn ? 'text-[#FF4E1A]' : 'text-slate-400'}`}>
                     {isTurn ? 'Active Turn' : 'Waiting'}
                   </p>
                 </div>
               </div>
 
               <div className="shrink-0 text-right tabular-nums">
-                <span className="block font-mono text-2xl font-extrabold text-slate-900 sm:text-3xl">{player.score}</span>
-                <span className="text-xs text-slate-500">{player.roundsWon} won</span>
+                <span className="block font-mono text-xl font-extrabold text-slate-900 sm:text-3xl">{player.score}</span>
+                <span className="text-[10px] text-slate-500 sm:text-xs">{player.roundsWon} won</span>
               </div>
             </div>
           );
@@ -279,7 +279,11 @@ export function ActiveGameView({
                 ) : (
                   <span
                     key={idx}
-                    className="flex h-11 w-9 items-center justify-center rounded-xl border border-slate-200 bg-[#FAFAFB] font-mono text-lg font-extrabold text-slate-900 sm:h-12 sm:w-10"
+                    className={`flex h-10 w-8 items-center justify-center rounded-xl border font-mono text-base font-extrabold sm:h-12 sm:w-10 sm:text-lg ${
+                      ch === '_'
+                        ? 'border-slate-200 bg-[#FAFAFB] text-slate-400'
+                        : 'border-[#FF4E1A]/40 bg-white text-slate-900 shadow-2xs'
+                    }`}
                   >
                     {ch}
                   </span>

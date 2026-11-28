@@ -248,7 +248,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFB] text-slate-900">
+    <div className="min-h-screen overflow-x-hidden bg-[#FAFAFB] text-slate-900">
       <TopBar
         activeScreen={screen}
         session={session}
@@ -387,7 +387,7 @@ export default function App() {
         </div>
       )}
 
-      <div className={screen !== 'room' ? 'pb-20 md:pb-6' : ''}>
+      <div className={screen !== 'room' ? 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-8' : 'pb-[env(safe-area-inset-bottom)]'}>
         {screen === 'room' && (room || coupleRoom) ? (
           renderRoomScreen()
         ) : screen === 'party-lobby' && partyLobby && session ? (
@@ -539,7 +539,7 @@ export default function App() {
       {screen !== 'room' && (
         <nav
           aria-label="Mobile Navigation"
-          className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 px-1 backdrop-blur-md md:hidden"
+          className="fixed right-0 bottom-0 left-0 z-30 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-5 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
         >
           <button
             type="button"

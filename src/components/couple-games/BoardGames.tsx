@@ -37,7 +37,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
           )}
         </div>
 
-        <div className="mx-auto grid max-w-[300px] grid-cols-3 gap-2.5">
+        <div className="mx-auto grid max-w-[270px] grid-cols-3 gap-2 sm:max-w-[300px] sm:gap-2.5">
           {board.map((cell, idx) => {
             const isWinCell = winSet.has(idx);
             const isNextLift = idx === nextLift;
@@ -50,7 +50,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
                   soundEngine.playTap();
                   onAction({ kind: 'place_mark', index: idx });
                 }}
-                className={`flex h-22 items-center justify-center rounded-2xl border-2 font-display text-3xl font-extrabold transition-all active:scale-95 ${
+                className={`flex h-20 items-center justify-center rounded-2xl border-2 font-display text-3xl font-extrabold transition-all active:scale-95 sm:h-22 ${
                   isWinCell
                     ? 'border-emerald-500 bg-emerald-50 text-emerald-600 shadow-sm'
                     : isNextLift
@@ -98,9 +98,9 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
           </div>
         </div>
 
-        <div className="mx-auto max-w-md rounded-3xl bg-slate-900 p-3 shadow-md">
+        <div className="mx-auto max-w-md rounded-3xl bg-slate-900 p-2.5 shadow-md sm:p-3">
           {/* Column drop indicators */}
-          <div className="mb-2 grid grid-cols-7 gap-1.5">
+          <div className="mb-1.5 grid grid-cols-7 gap-1 sm:mb-2 sm:gap-1.5">
             {[0, 1, 2, 3, 4, 5, 6].map((col) => {
               const colFull = grid[0]?.[col] !== null;
               return (
@@ -121,7 +121,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
           </div>
 
           {/* 6x7 Interactive Board */}
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {grid.map((rowArr, rIdx) =>
               rowArr.map((cell, cIdx) => {
                 const isWin = winCells.has(`${rIdx}:${cIdx}`);
@@ -140,10 +140,10 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
                     }}
                     className={`aspect-square w-full rounded-full transition-transform active:scale-95 ${
                       cell === 1
-                        ? 'bg-[#FF4E1A]'
+                        ? 'bg-[#FF4E1A] shadow-sm'
                         : cell === 2
-                          ? 'bg-blue-500'
-                          : 'bg-slate-800 hover:bg-slate-700'
+                          ? 'bg-blue-500 shadow-sm'
+                          : 'bg-slate-800 shadow-inner hover:bg-slate-700'
                     } ${isWin ? 'ring-4 ring-emerald-400' : isLast ? 'ring-2 ring-white' : ''}`}
                   />
                 );
@@ -187,7 +187,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
           </div>
         </div>
 
-        <div className="mx-auto grid max-w-sm grid-cols-4 gap-2.5">
+        <div className="mx-auto grid max-w-sm grid-cols-4 gap-2 sm:gap-2.5">
           {cards.map((card) => {
             const owner = card.matchedBy ? players.find((p) => p.id === card.matchedBy) : null;
             const disabled =
@@ -217,7 +217,7 @@ export function BoardGames({ round, me, players, isRoundOver, onAction }: BoardP
                 {card.revealed ? (
                   card.symbol
                 ) : (
-                  <span className="font-mono text-xs font-bold text-slate-400">#{card.id + 1}</span>
+                  <span className="h-3 w-3 rounded-full bg-slate-200" aria-hidden="true" />
                 )}
               </button>
             );

@@ -1,3 +1,24 @@
+import type { CrossyCourseSpec } from './arcadeGames';
+
+export type { CrossyCourseSpec };
+
+export interface CrossyPlayerState {
+  x: number;
+  y: number;
+  maxRow: number;
+  coins: number;
+  status: 'alive' | 'finished' | 'crashed';
+  finishedAtMs?: number | null;
+}
+
+export interface GolfPlayerState {
+  x: number;
+  y: number;
+  strokes: number;
+  sunk: boolean;
+  lastShotMs?: number | null;
+}
+
 export type CoupleGameId =
   | 'would_you_rather'
   | 'how_well_know_me'
@@ -14,9 +35,17 @@ export type CoupleGameId =
   | 'memory_match'
   | 'partner_hangman'
   | 'heartbeat_sync'
-  | 'sentence_chain';
+  | 'sentence_chain'
+  | 'crossy_hop'
+  | 'mini_golf';
 
-export type CoupleGameCategory = 'Connection' | 'Creative' | 'Strategy' | 'Trivia & Words' | 'Reflex';
+export type CoupleGameCategory =
+  | 'Connection'
+  | 'Creative'
+  | 'Strategy'
+  | 'Trivia & Words'
+  | 'Reflex'
+  | 'Arcade';
 export type CoupleDeckTheme = 'mixed' | 'playful' | 'deep' | 'travel';
 export type CoupleVariantMode = 'standard' | 'tactical';
 
@@ -285,6 +314,30 @@ export const COUPLE_GAMES_CATALOG: CoupleGameDefinition[] = [
     supportsThemes: true,
     supportsTimer: true,
   },
+  {
+    id: 'crossy_hop',
+    number: 17,
+    title: 'Crossy Hop Dash',
+    category: 'Arcade',
+    tagline: 'Live 2-player lane-hopping race across busy roads, river logs, rails, and coin lanes.',
+    howToPlay: 'Start together, swipe or tap the D-Pad to hop past cars and ride floating logs. First to the finish line wins +4 pts (+1 coin bonus)!',
+    defaultRounds: 3,
+    roundOptions: [1, 3, 5],
+    mechanicLabel: 'Live 2P Arcade Hop Race',
+    tacticalLabel: 'Express Rail + Bonus Coins',
+  },
+  {
+    id: 'mini_golf',
+    number: 18,
+    title: 'Pocket Mini Golf',
+    category: 'Arcade',
+    tagline: 'Slingshot 2-player mini golf across 5 handcrafted obstacle holes with bumpers, sand & water.',
+    howToPlay: 'Drag back from your ball to aim and putt. Bank off cedar walls, dodge water, and sink in fewer strokes (+2 Ace Bonus on Hole-in-One)!',
+    defaultRounds: 5,
+    roundOptions: [3, 5],
+    mechanicLabel: 'Slingshot 2P Mini Golf',
+    tacticalLabel: 'Pinball Bumpers + Boost Pads',
+  },
 ];
 
 export interface CouplePlayer {
@@ -414,6 +467,11 @@ export interface CoupleRoundPublicData {
   storyCompiled?: string | null;
   storyRuleReminder?: string | null;
   storyAiAvailable?: boolean;
+  // Arcade games (Crossy Hop & Mini Golf)
+  crossyCourse?: CrossyCourseSpec;
+  crossyStates?: Record<string, CrossyPlayerState>;
+  golfHoleIndex?: number;
+  golfStates?: Record<string, GolfPlayerState>;
   // Shared timing & outcomes
   roundStartedAtMs?: number | null;
   outcomeTitle?: string;
@@ -494,4 +552,7 @@ export type CoupleActionPayload =
   | { kind: 'set_story_genre'; genre: StoryChainGenre }
   | { kind: 'submit_story_sentence'; text: string; requestEnd?: boolean }
   | { kind: 'trigger_ai_story_turn'; requestEnd?: boolean }
-  | { kind: 'compile_story' };
+  | { kind: 'compile_story' }
+  | { kind: 'start_arcade_round' }
+  | { kind: 'crossy_step'; x: number; y: number; coins: number; status: 'alive' | 'finished' | 'crashed' }
+  | { kind: 'golf_putt'; x: number; y: number; strokes: number; sunk: boolean };

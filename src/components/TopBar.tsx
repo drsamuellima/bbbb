@@ -42,12 +42,12 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
         {/* Zone 1: ShortDistance Brand Mark */}
         <button
           type="button"
           onClick={() => onNavigate('landing')}
-          className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4E1A]"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4E1A] sm:gap-2.5"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FF4E1A] text-white shadow-xs">
             <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="2.4">
@@ -55,7 +55,7 @@ export function TopBar({
               <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" strokeLinejoin="round" />
             </svg>
           </span>
-          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          <span className="font-display text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 sm:text-lg">
             ShortDistance
           </span>
         </button>
@@ -127,12 +127,12 @@ export function TopBar({
         </nav>
 
         {/* Zone 3: Primary Action or Profile Avatar */}
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
           {hasActiveRoom ? (
             <button
               type="button"
               onClick={() => onNavigate('room')}
-              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-[#FF4E1A] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#E63E0D] sm:text-sm"
+              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-[#FF4E1A] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#E63E0D] sm:px-4 sm:text-sm"
             >
               Return to Match
             </button>
@@ -140,7 +140,7 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onNavigate('party-lobby')}
-              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 sm:text-sm"
+              className="min-h-[38px] whitespace-nowrap shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 sm:px-4 sm:text-sm"
             >
               Shared Lobby
             </button>
@@ -149,7 +149,7 @@ export function TopBar({
               type="button"
               onClick={() => onNavigate('stats')}
               aria-label="Open Profile"
-              className="flex items-center gap-2 rounded-full border border-slate-200 bg-[#FAFAFB] p-0.5 pr-2.5 transition-colors hover:border-[#FF4E1A]/50"
+              className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-[#FAFAFB] p-0.5 pr-2.5 transition-colors hover:border-[#FF4E1A]/50 sm:gap-2"
             >
               {!avatarErr ? (
                 <img
@@ -163,7 +163,7 @@ export function TopBar({
                   {initial}
                 </span>
               )}
-              <span className="max-w-[96px] truncate text-xs font-bold text-slate-800">
+              <span className="max-w-[78px] truncate text-xs font-bold text-slate-800 sm:max-w-[110px]">
                 {session?.displayName ?? 'Profile'}
               </span>
             </button>

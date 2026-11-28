@@ -13,6 +13,7 @@ import {
 import type { PlayerProfile } from '../../shared/types';
 import type { SessionState } from '../hooks/useGameSocket';
 import { apiUrl, readJsonOrThrow } from '../utils/http';
+import { GameCoverArt } from './GameCoverArt';
 import { ProfileCustomizer } from './ProfileCustomizer';
 
 interface CoupleGamesHubViewProps {
@@ -31,8 +32,9 @@ interface CoupleGamesHubViewProps {
   ) => Promise<void>;
 }
 
-const CATEGORIES: Array<'All' | 'Word Duel' | CoupleGameCategory> = [
+const CATEGORIES: Array<'All' | 'Arcade' | 'Word Duel' | CoupleGameCategory> = [
   'All',
+  'Arcade',
   'Word Duel',
   'Connection',
   'Creative',
@@ -178,7 +180,7 @@ export function CoupleGamesHubView({
             Relationship &amp; Party Games
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-500">
-            Play Word Battle or any of the {COUPLE_GAMES_CATALOG.length} interactive relationship &amp; story games with wagers, lifelines, streaks, and live partner sync.
+            Play Word Battle or any of the {COUPLE_GAMES_CATALOG.length} relationship, arcade &amp; story games with wagers, lifelines, streaks, and live partner sync.
           </p>
         </div>
 
@@ -222,26 +224,33 @@ export function CoupleGamesHubView({
         </div>
       </div>
 
-      {/* Game Cards Grid */}
+      {/* Game Cards Grid with 16:9 Artwork Headers */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {showWordBattleCard && (
-          <article className="flex flex-col justify-between rounded-3xl border border-slate-900/10 bg-slate-900 p-5 text-white shadow-md">
+          <article className="group flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-900/15 bg-slate-900 text-white shadow-md">
             <div>
-              <p className="text-xs font-semibold text-[#FF8A65]">
-                00. Word Duel · Progressive Clues &amp; Trivia
-              </p>
-              <h2 className="mt-2 font-display text-xl font-extrabold text-white">WORD BATTLE</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                Two-player competitive or co-op secret word duel with progressive hints, verified MCQs, Yes/No referee, and custom packs.
-              </p>
+              <GameCoverArt
+                gameId="word_battle"
+                alt="WORD BATTLE"
+                className="aspect-[16/9] w-full transition-transform duration-300 group-hover:scale-105"
+              />
+              <div className="p-5 pb-3">
+                <p className="text-xs font-semibold text-[#FF8A65]">
+                  00. Word Duel · Progressive Clues &amp; Trivia
+                </p>
+                <h2 className="mt-1.5 font-display text-xl font-extrabold text-white">WORD BATTLE</h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
+                  Two-player competitive or co-op secret word duel with progressive hints, verified MCQs, Yes/No referee, and custom packs.
+                </p>
+              </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
+            <div className="flex items-center justify-between border-t border-white/10 px-5 py-4">
               <span className="font-mono text-xs text-slate-300">5 / 10 / ∞ rounds</span>
               <button
                 type="button"
                 onClick={onCreateWordBattle}
-                className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
+                className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white whitespace-nowrap transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
               >
                 <Swords className="h-3.5 w-3.5" /> Configure &amp; Play
               </button>
@@ -252,18 +261,25 @@ export function CoupleGamesHubView({
         {visibleGames.map((game) => (
           <article
             key={game.id}
-            className="flex flex-col justify-between rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-[#FF4E1A]/50 hover:shadow-md"
+            className="group flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xs transition-all hover:border-[#FF4E1A]/50 hover:shadow-md"
           >
             <div>
-              <p className="text-xs font-semibold text-slate-500">
-                {String(game.number).padStart(2, '0')}.{' '}
-                <span className="text-[#FF4E1A]">{game.category}</span> · {game.mechanicLabel}
-              </p>
-              <h2 className="mt-2 font-display text-xl font-extrabold text-slate-900">{game.title}</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">{game.tagline}</p>
+              <GameCoverArt
+                gameId={game.id}
+                alt={game.title}
+                className="aspect-[16/9] w-full transition-transform duration-300 group-hover:scale-105"
+              />
+              <div className="p-5 pb-3">
+                <p className="text-xs font-semibold text-slate-500">
+                  {String(game.number).padStart(2, '0')}.{' '}
+                  <span className="text-[#FF4E1A]">{game.category}</span> · {game.mechanicLabel}
+                </p>
+                <h2 className="mt-1.5 font-display text-xl font-extrabold text-slate-900">{game.title}</h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{game.tagline}</p>
+              </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3.5">
               <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
                 {game.defaultRounds} {game.id === 'sentence_chain' ? 'turns' : 'rounds'} default
               </span>
@@ -272,7 +288,7 @@ export function CoupleGamesHubView({
                   <button
                     type="button"
                     onClick={onOpenSoloStoryChain}
-                    className="flex min-h-[42px] items-center gap-1 rounded-2xl border border-[#FF4E1A]/40 bg-[#FFF3EE] px-3 py-2 text-xs font-bold text-[#FF4E1A] hover:bg-[#FFE6DC]"
+                    className="flex min-h-[42px] items-center gap-1 rounded-2xl border border-[#FF4E1A]/40 bg-[#FFF3EE] px-3 py-2 text-xs font-bold text-[#FF4E1A] whitespace-nowrap hover:bg-[#FFE6DC]"
                   >
                     Solo AI
                   </button>
@@ -280,7 +296,7 @@ export function CoupleGamesHubView({
                 <button
                   type="button"
                   onClick={() => openGameSetup(game)}
-                  className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#FF4E1A] px-4 py-2 text-xs font-bold text-white whitespace-nowrap transition-transform hover:bg-[#E63E0D] active:scale-[0.98]"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" /> Play
                 </button>
@@ -326,25 +342,31 @@ export function CoupleGamesHubView({
           role="dialog"
           aria-modal="true"
         >
-          <div className="animate-pop max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <p className="text-xs font-bold text-[#FF4E1A]">
-                  {selectedGame.category} · {selectedGame.mechanicLabel}
-                </p>
-                <h2 className="mt-1 font-display text-2xl font-extrabold text-slate-900">{selectedGame.title}</h2>
-              </div>
+          <div className="animate-pop max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl">
+            <div className="relative h-40 w-full">
+              <GameCoverArt gameId={selectedGame.id} alt={selectedGame.title} className="h-full w-full" />
+              <div
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent"
+                aria-hidden="true"
+              />
               <button
                 type="button"
                 onClick={() => setSelectedGame(null)}
                 aria-label="Close setup"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 bg-[#FAFAFB] text-slate-500 hover:text-slate-900"
+                className="absolute top-3.5 right-3.5 flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-white/90 text-slate-700 shadow-xs hover:bg-white hover:text-slate-950"
               >
                 <X className="h-4 w-4" />
               </button>
+              <div className="absolute inset-x-5 bottom-4">
+                <p className="text-xs font-bold text-amber-300">
+                  {selectedGame.category} · {selectedGame.mechanicLabel}
+                </p>
+                <h2 className="mt-0.5 font-display text-2xl font-extrabold text-white">{selectedGame.title}</h2>
+              </div>
             </div>
 
-            <p className="mt-4 text-sm leading-relaxed text-slate-600">{selectedGame.howToPlay}</p>
+            <div className="p-6 pt-4">
+              <p className="text-sm leading-relaxed text-slate-600">{selectedGame.howToPlay}</p>
 
             <form onSubmit={handleLaunch} className="mt-6 space-y-5">
               <div>
@@ -484,6 +506,7 @@ export function CoupleGamesHubView({
                 </button>
               </div>
             </form>
+            </div>
           </div>
         </div>
       )}
