@@ -3,12 +3,12 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { attachWalkieSignaling, createWalkieExpressApp } from './server/walkieSignaling.ts';
+import { attachWalkieSignaling, createShortDistanceExpressApp } from './server/walkieSignaling.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
-const app = createWalkieExpressApp();
+const app = createShortDistanceExpressApp();
 const server = http.createServer(app);
 attachWalkieSignaling(server);
 
@@ -28,11 +28,11 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Chirp Walkie-Talkie] Listening on http://0.0.0.0:${PORT}`);
+    console.log(`[ShortDistance] Server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Chirp server:', err);
+  console.error('Failed to start ShortDistance server:', err);
   process.exit(1);
 });

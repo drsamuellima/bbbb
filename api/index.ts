@@ -1,5 +1,5 @@
-import { createWalkieExpressApp } from '../server/walkieSignaling.ts';
+import { createShortDistanceExpressApp } from '../server/walkieSignaling.ts';
 
-const app = createWalkieExpressApp();
+const app = createShortDistanceExpressApp();
 
 export default app;

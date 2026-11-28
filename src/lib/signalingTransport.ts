@@ -37,6 +37,7 @@ export interface TransportCallbacks {
   onVoiceClip: (clip: VoiceClipPayload) => void;
   onFriendError: (message: string) => void;
   onFriendAdded: (friendName: string) => void;
+  onAppEvent?: (event: { type: 'room_updated' | 'chat_updated' | 'friends_updated'; roomCode?: string }) => void;
 }
 
 export interface SignalingTransport {

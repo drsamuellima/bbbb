@@ -19,51 +19,12 @@ import type {
   WalkieUserPresence,
 } from '../../shared/walkieTypes';
 
-const IDENTITY_STORAGE_KEY = 'chirp_walkie_identity_v1';
-const AVATAR_COLORS = ['#FF441F', '#10B981', '#2563EB', '#D97706', '#E11D48', '#0D9488'];
-
 const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 };
-
-function generateWalkieCode(): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return out;
-}
-
-function getOrCreateIdentity(): LocalIdentity {
-  try {
-    const raw = window.localStorage.getItem(IDENTITY_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<LocalIdentity>;
-      if (parsed.uid && parsed.code && parsed.displayName && parsed.avatarColor) {
-        return parsed as LocalIdentity;
-      }
-    }
-  } catch {
-    // Fall back to generating fresh identity
-  }
-  const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
-  const created: LocalIdentity = {
-    uid: `wt_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
-    code: generateWalkieCode(),
-    displayName: 'Radio One',
-    avatarColor: color,
-  };
-  try {
-    window.localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(created));
-  } catch {
-    // Ignore storage quota errors
-  }
-  return created;
-}
 
 export type MicPermissionState = 'prompt' | 'granted' | 'denied' | 'unsupported';
 
@@ -84,14 +45,22 @@ export interface ActiveSpeakerInfo {
   mode: 'webrtc-live' | 'voice-clip';
 }
 
-export function useWalkieTalkie() {
-  const [identity, setIdentity] = useState<LocalIdentity>(() => getOrCreateIdentity());
+export interface UseWalkieTalkieOptions {
+  identity: LocalIdentity | null;
+  defaultStatus?: AvailabilityStatus;
+  onAppEvent?: (event: { type: 'room_updated' | 'chat_updated' | 'friends_updated'; roomCode?: string }) => void;
+}
+
+export function useWalkieTalkie({
+  identity,
+  defaultStatus = 'available',
+  onAppEvent,
+}: UseWalkieTalkieOptions) {
   const [micPermission, setMicPermission] = useState<MicPermissionState>('prompt');
   const [micError, setMicError] = useState<string | null>(null);
   const [speakerUnlocked, setSpeakerUnlocked] = useState(false);
-  const [needsStartupGate, setNeedsStartupGate] = useState(true);
 
-  const [status, setStatus] = useState<AvailabilityStatus>('available');
+  const [status, setStatus] = useState<AvailabilityStatus>(defaultStatus);
   const [transportMode, setTransportMode] = useState<TransportMode>('websocket-relay');
   const [isConnected, setIsConnected] = useState(false);
 
@@ -105,7 +74,6 @@ export function useWalkieTalkie() {
   const [activityLog, setActivityLog] = useState<VoiceActivityEntry[]>([]);
   const [friendFeedback, setFriendFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Waveform levels (28 normalized 0..1 frequency bars)
   const [waveformBars, setWaveformBars] = useState<number[]>(() => Array(28).fill(0.06));
   const [audioLevel, setAudioLevel] = useState(0);
 
@@ -122,21 +90,24 @@ export function useWalkieTalkie() {
   const statusRef = useRef<AvailabilityStatus>(status);
   const isTalkingRef = useRef<boolean>(false);
   const selectedTargetRef = useRef<string | 'ALL'>('ALL');
-  const identityRef = useRef<LocalIdentity>(identity);
+  const identityRef = useRef<LocalIdentity | null>(identity);
   const rawFriendsRef = useRef<WalkieUserPresence[]>([]);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const clipQueueRef = useRef<VoiceClipPayload[]>([]);
   const isPlayingClipRef = useRef(false);
+  const onAppEventRef = useRef(onAppEvent);
 
   statusRef.current = status;
   isTalkingRef.current = isTalking;
   selectedTargetRef.current = selectedTargetUid;
   identityRef.current = identity;
   rawFriendsRef.current = rawFriends;
+  onAppEventRef.current = onAppEvent;
 
-  // Ensure AudioContext and remote analyser exist
   const ensureAudioContext = useCallback(async (): Promise<AudioContext | null> => {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioCtx();
@@ -150,7 +121,6 @@ export function useWalkieTalkie() {
       analyser.smoothingTimeConstant = 0.72;
       remoteAnalyserRef.current = analyser;
     }
-    // Silent buffer unlock for iOS/Safari/Chrome autoplay policy
     try {
       const buf = audioCtxRef.current.createBuffer(1, 1, 22050);
       const src = audioCtxRef.current.createBufferSource();
@@ -164,108 +134,69 @@ export function useWalkieTalkie() {
     return audioCtxRef.current;
   }, []);
 
-  const updateProfile = useCallback(
-    (displayName: string, avatarColor?: string) => {
-      const cleaned = displayName.trim().slice(0, 28) || 'Radio One';
-      setIdentity((prev) => {
-        const next: LocalIdentity = {
-          ...prev,
-          displayName: cleaned,
-          avatarColor: avatarColor ?? prev.avatarColor,
-        };
-        try {
-          window.localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage errors
-        }
-        transportRef.current?.updatePresence({
-          displayName: next.displayName,
-          avatarColor: next.avatarColor,
-          status: statusRef.current,
-          isTalking: isTalkingRef.current,
-          talkingToUid: selectedTargetRef.current === 'ALL' ? null : selectedTargetRef.current,
-        });
-        return next;
+  const requestMicAndUnlockAudio = useCallback(async (): Promise<boolean> => {
+    setMicError(null);
+    await ensureAudioContext();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicPermission('unsupported');
+      setMicError('This browser does not support microphone capture. You can still listen to friends.');
+      return false;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
-    },
-    []
-  );
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      micStreamRef.current = stream;
 
-  const requestMicAndUnlockAudio = useCallback(
-    async (customName?: string) => {
-      setMicError(null);
-      if (customName && customName.trim()) {
-        updateProfile(customName);
-      }
-      await ensureAudioContext();
-
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setMicPermission('unsupported');
-        setMicError('This browser does not support microphone capture. You can still listen to friends.');
-        setNeedsStartupGate(false);
-        return false;
+      const ctx = await ensureAudioContext();
+      if (ctx) {
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.72;
+        src.connect(analyser);
+        localAnalyserRef.current = analyser;
       }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        // Mute mic tracks immediately until Hold-to-Talk is pressed
-        stream.getAudioTracks().forEach((t) => {
-          t.enabled = false;
-        });
-        micStreamRef.current = stream;
-
-        const ctx = await ensureAudioContext();
-        if (ctx) {
-          const src = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 128;
-          analyser.smoothingTimeConstant = 0.72;
-          src.connect(analyser);
-          localAnalyserRef.current = analyser;
-        }
-
-        // Attach cloned mic track to any existing peer connections
-        const baseTrack = stream.getAudioTracks()[0];
-        if (baseTrack) {
-          for (const [, entry] of peersRef.current) {
-            if (!entry.outboundTrack) {
-              const peerTrack = baseTrack.clone();
-              peerTrack.enabled = false;
-              entry.outboundTrack = peerTrack;
-              entry.pc.addTrack(peerTrack, stream);
-            }
+      const baseTrack = stream.getAudioTracks()[0];
+      if (baseTrack) {
+        for (const [, entry] of peersRef.current) {
+          if (!entry.outboundTrack) {
+            const peerTrack = baseTrack.clone();
+            peerTrack.enabled = false;
+            entry.outboundTrack = peerTrack;
+            entry.pc.addTrack(peerTrack, stream);
           }
         }
-
-        setMicPermission('granted');
-        setNeedsStartupGate(false);
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Microphone access denied.';
-        setMicPermission('denied');
-        setMicError(
-          msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('permission')
-            ? 'Microphone permission was blocked. Allow mic access in browser settings to talk, or continue in listen-only mode.'
-            : `Could not access microphone: ${msg}`
-        );
-        return false;
       }
-    },
-    [ensureAudioContext, updateProfile]
-  );
 
-  const enterListenOnly = useCallback(async () => {
-    await ensureAudioContext();
-    setNeedsStartupGate(false);
+      setMicPermission('granted');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Microphone access denied.';
+      setMicPermission('denied');
+      setMicError(
+        msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('permission')
+          ? 'Microphone permission was blocked. Enable mic access in your browser settings to talk.'
+          : `Could not access microphone: ${msg}`
+      );
+      return false;
+    }
   }, [ensureAudioContext]);
 
-  // Play next queued voice clip automatically through speaker
+  const unlockSpeakerOnly = useCallback(async () => {
+    await ensureAudioContext();
+  }, [ensureAudioContext]);
+
   const playNextClipInQueue = useCallback(async () => {
     if (isPlayingClipRef.current) return;
     const nextClip = clipQueueRef.current.shift();
@@ -301,7 +232,7 @@ export function useWalkieTalkie() {
         source.connect(remoteAnalyserRef.current);
         source.connect(ctx.destination);
       } catch {
-        // Fallback: direct audio element playback without analyser routing
+        // Fallback: direct audio element output
       }
     }
 
@@ -325,7 +256,7 @@ export function useWalkieTalkie() {
 
   const replayActivityEntry = useCallback(
     async (entry: VoiceActivityEntry) => {
-      if (!entry.audioDataUrl) return;
+      if (!entry.audioDataUrl || !identityRef.current) return;
       await ensureAudioContext();
       clipQueueRef.current.unshift({
         id: entry.id,
@@ -342,114 +273,109 @@ export function useWalkieTalkie() {
     [ensureAudioContext, playNextClipInQueue]
   );
 
-  // Sync peer connection map for a given friend
-  const ensurePeerConnection = useCallback(
-    (friendUid: string): PeerEntry => {
-      const existing = peersRef.current.get(friendUid);
-      if (existing) return existing;
+  const ensurePeerConnection = useCallback((friendUid: string): PeerEntry => {
+    const existing = peersRef.current.get(friendUid);
+    if (existing) return existing;
 
-      const pc = new RTCPeerConnection(ICE_SERVERS);
-      const remoteAudioEl = document.createElement('audio');
-      remoteAudioEl.autoplay = true;
-      remoteAudioEl.setAttribute('playsinline', 'true');
-      remoteAudioEl.muted = statusRef.current === 'dnd';
+    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const remoteAudioEl = document.createElement('audio');
+    remoteAudioEl.autoplay = true;
+    remoteAudioEl.setAttribute('playsinline', 'true');
+    remoteAudioEl.muted = statusRef.current === 'dnd';
 
-      const entry: PeerEntry = {
-        pc,
-        outboundTrack: null,
-        remoteAudioEl,
-        remoteSource: null,
-        state: pc.connectionState,
-        makingOffer: false,
-        pendingIce: [],
-      };
+    const entry: PeerEntry = {
+      pc,
+      outboundTrack: null,
+      remoteAudioEl,
+      remoteSource: null,
+      state: pc.connectionState,
+      makingOffer: false,
+      pendingIce: [],
+    };
 
-      const micStream = micStreamRef.current;
-      const baseTrack = micStream?.getAudioTracks()[0];
-      if (micStream && baseTrack) {
-        const peerTrack = baseTrack.clone();
-        peerTrack.enabled = false;
-        entry.outboundTrack = peerTrack;
-        pc.addTrack(peerTrack, micStream);
+    const micStream = micStreamRef.current;
+    const baseTrack = micStream?.getAudioTracks()[0];
+    if (micStream && baseTrack) {
+      const peerTrack = baseTrack.clone();
+      peerTrack.enabled = false;
+      entry.outboundTrack = peerTrack;
+      pc.addTrack(peerTrack, micStream);
+    }
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        void transportRef.current?.sendWebRtcSignal(friendUid, {
+          kind: 'ice',
+          candidate: event.candidate.toJSON(),
+        });
       }
+    };
 
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          void transportRef.current?.sendWebRtcSignal(friendUid, {
-            kind: 'ice',
-            candidate: event.candidate.toJSON(),
+    pc.onconnectionstatechange = () => {
+      entry.state = pc.connectionState;
+      setPeerStates((prev) => ({ ...prev, [friendUid]: pc.connectionState }));
+    };
+
+    pc.onnegotiationneeded = async () => {
+      const me = identityRef.current;
+      if (!me || me.uid <= friendUid) return;
+      try {
+        entry.makingOffer = true;
+        const offer = await pc.createOffer({ offerToReceiveAudio: true });
+        await pc.setLocalDescription(offer);
+        if (pc.localDescription) {
+          await transportRef.current?.sendWebRtcSignal(friendUid, {
+            kind: 'offer',
+            sdp: pc.localDescription.toJSON(),
           });
         }
-      };
+      } catch {
+        // Non-fatal
+      } finally {
+        entry.makingOffer = false;
+      }
+    };
 
-      pc.onconnectionstatechange = () => {
-        entry.state = pc.connectionState;
-        setPeerStates((prev) => ({ ...prev, [friendUid]: pc.connectionState }));
-      };
+    pc.ontrack = async (event) => {
+      const [remoteStream] = event.streams;
+      if (!remoteStream) return;
+      entry.remoteAudioEl.srcObject = remoteStream;
+      entry.remoteAudioEl.muted = statusRef.current === 'dnd';
 
-      pc.onnegotiationneeded = async () => {
-        // Deterministic initiator avoids SDP glare: higher UID offers
-        if (identityRef.current.uid <= friendUid) return;
+      const ctx = audioCtxRef.current;
+      if (ctx && remoteAnalyserRef.current && !entry.remoteSource) {
         try {
-          entry.makingOffer = true;
-          const offer = await pc.createOffer({ offerToReceiveAudio: true });
-          await pc.setLocalDescription(offer);
-          if (pc.localDescription) {
-            await transportRef.current?.sendWebRtcSignal(friendUid, {
-              kind: 'offer',
-              sdp: pc.localDescription.toJSON(),
-            });
-          }
+          const src = ctx.createMediaStreamSource(remoteStream);
+          src.connect(remoteAnalyserRef.current);
+          entry.remoteSource = src;
         } catch {
-          // Non-fatal negotiation retry on next reconnect
-        } finally {
-          entry.makingOffer = false;
+          // Non-fatal
         }
-      };
+      }
 
-      pc.ontrack = async (event) => {
-        const [remoteStream] = event.streams;
-        if (!remoteStream) return;
-        entry.remoteAudioEl.srcObject = remoteStream;
-        entry.remoteAudioEl.muted = statusRef.current === 'dnd';
+      try {
+        await entry.remoteAudioEl.play();
+      } catch {
+        setSpeakerUnlocked(false);
+      }
+    };
 
-        const ctx = audioCtxRef.current;
-        if (ctx && remoteAnalyserRef.current && !entry.remoteSource) {
-          try {
-            const src = ctx.createMediaStreamSource(remoteStream);
-            src.connect(remoteAnalyserRef.current);
-            entry.remoteSource = src;
-          } catch {
-            // Non-fatal analyser hookup
-          }
-        }
+    peersRef.current.set(friendUid, entry);
+    return entry;
+  }, []);
 
-        try {
-          await entry.remoteAudioEl.play();
-        } catch {
-          // Will unlock on next pointer gesture
-        }
-      };
-
-      peersRef.current.set(friendUid, entry);
-      return entry;
-    },
-    []
-  );
-
-  // Handle incoming WebRTC signaling messages
   const handleWebRtcSignal = useCallback(
     async (fromUid: string, payload: SignalPayload) => {
+      const me = identityRef.current;
+      if (!me) return;
       const entry = ensurePeerConnection(fromUid);
       const { pc } = entry;
 
       try {
         if (payload.kind === 'offer') {
-          const polite = identityRef.current.uid < fromUid;
+          const polite = me.uid < fromUid;
           const offerCollision = entry.makingOffer || pc.signalingState !== 'stable';
-          if (offerCollision && !polite) {
-            return;
-          }
+          if (offerCollision && !polite) return;
           await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
           for (const cand of entry.pendingIce.splice(0)) {
             await pc.addIceCandidate(new RTCIceCandidate(cand));
@@ -477,14 +403,17 @@ export function useWalkieTalkie() {
           }
         }
       } catch {
-        // Ignore transient SDP/ICE race
+        // Ignore transient SDP/ICE races
       }
     },
     [ensurePeerConnection]
   );
 
-  // Connect signaling transport once on mount
+  // Connect signaling transport once identity is ready
+  const connectedUid = identity?.uid ?? null;
   useEffect(() => {
+    if (!connectedUid || !identityRef.current) return;
+
     const transport = createSignalingTransport({
       onModeChange: (mode, connected) => {
         setTransportMode(mode);
@@ -525,21 +454,13 @@ export function useWalkieTalkie() {
       onFriendAdded: (friendName) => {
         setFriendFeedback({ type: 'ok', text: `Connected with ${friendName}!` });
       },
+      onAppEvent: (ev) => {
+        onAppEventRef.current?.(ev);
+      },
     });
 
     transportRef.current = transport;
     transport.connect(identityRef.current, statusRef.current);
-
-    // Check URL invite query param (?add=CODE)
-    const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('add');
-    if (inviteCode) {
-      window.setTimeout(() => {
-        void transport.addFriendByCode(inviteCode);
-      }, 650);
-      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
-      window.history.replaceState({}, '', cleanUrl);
-    }
 
     return () => {
       transport.disconnect();
@@ -550,13 +471,25 @@ export function useWalkieTalkie() {
       }
       peersRef.current.clear();
     };
-  }, [handleWebRtcSignal, playNextClipInQueue]);
+  }, [connectedUid, handleWebRtcSignal, playNextClipInQueue]);
 
-  // Establish WebRTC peer connections with online friends
+  // Push profile name/color updates to transport
   useEffect(() => {
+    if (!identity || !transportRef.current) return;
+    transportRef.current.updatePresence({
+      displayName: identity.displayName,
+      avatarColor: identity.avatarColor,
+      status: statusRef.current,
+      isTalking: isTalkingRef.current,
+      talkingToUid: selectedTargetRef.current === 'ALL' ? null : selectedTargetRef.current,
+    });
+  }, [identity?.displayName, identity?.avatarColor]);
+
+  // Maintain WebRTC connections for online friends
+  useEffect(() => {
+    if (!identity) return;
     const onlineIds = new Set(rawFriends.filter((f) => f.online).map((f) => f.uid));
 
-    // Close offline peer connections cleanly
     for (const [uid, entry] of peersRef.current) {
       if (!onlineIds.has(uid)) {
         entry.pc.close();
@@ -565,11 +498,15 @@ export function useWalkieTalkie() {
       }
     }
 
-    // Create/offer for online peers
     for (const friend of rawFriends) {
       if (!friend.online) continue;
       const entry = ensurePeerConnection(friend.uid);
-      if (identity.uid > friend.uid && entry.pc.signalingState === 'stable' && !entry.makingOffer && entry.state === 'new') {
+      if (
+        identity.uid > friend.uid &&
+        entry.pc.signalingState === 'stable' &&
+        !entry.makingOffer &&
+        entry.state === 'new'
+      ) {
         entry.makingOffer = true;
         void entry.pc
           .createOffer({ offerToReceiveAudio: true })
@@ -588,9 +525,8 @@ export function useWalkieTalkie() {
           });
       }
     }
-  }, [rawFriends, identity.uid, ensurePeerConnection]);
+  }, [rawFriends, identity, ensurePeerConnection]);
 
-  // Mute/unmute all remote WebRTC audio tracks immediately when toggling Available / DND
   useEffect(() => {
     const isDnd = status === 'dnd';
     for (const [, entry] of peersRef.current) {
@@ -604,9 +540,8 @@ export function useWalkieTalkie() {
     }
   }, [status]);
 
-  // Detect live incoming WebRTC speaker from friend talking state
   const liveTalkingFriend = useMemo<ActiveSpeakerInfo | null>(() => {
-    if (status === 'dnd') return null;
+    if (status === 'dnd' || !identity) return null;
     const talking = rawFriends.find(
       (f) =>
         f.online &&
@@ -620,11 +555,10 @@ export function useWalkieTalkie() {
       avatarColor: talking.avatarColor,
       mode: 'webrtc-live',
     };
-  }, [rawFriends, identity.uid, status]);
+  }, [rawFriends, identity, status]);
 
   const activeSpeaker = playingClipSpeaker ?? liveTalkingFriend;
 
-  // Play squelch sound when a friend begins live WebRTC talking
   const prevLiveSpeakerUidRef = useRef<string | null>(null);
   useEffect(() => {
     const currentUid = liveTalkingFriend?.uid ?? null;
@@ -647,7 +581,6 @@ export function useWalkieTalkie() {
     prevLiveSpeakerUidRef.current = currentUid;
   }, [liveTalkingFriend]);
 
-  // 60fps real AnalyserNode waveform animation loop (driven by actual audio input/output)
   useEffect(() => {
     let rafId = 0;
     const dataArray = new Uint8Array(64);
@@ -668,7 +601,6 @@ export function useWalkieTalkie() {
           const bin = Math.min(dataArray.length - 1, Math.floor((i / barCount) * 32));
           const val = dataArray[bin] / 255;
           sum += val;
-          // Minimum subtle floor while active so live speech reads cleanly
           bars.push(Math.max(0.12, Math.min(1, val * 1.35)));
         }
         setWaveformBars(bars);
@@ -692,20 +624,21 @@ export function useWalkieTalkie() {
   const toggleAvailability = useCallback(() => {
     setStatus((prev) => {
       const next: AvailabilityStatus = prev === 'available' ? 'dnd' : 'available';
-      transportRef.current?.updatePresence({
-        displayName: identityRef.current.displayName,
-        avatarColor: identityRef.current.avatarColor,
-        status: next,
-        isTalking: isTalkingRef.current,
-        talkingToUid: selectedTargetRef.current === 'ALL' ? null : selectedTargetRef.current,
-      });
+      if (identityRef.current) {
+        transportRef.current?.updatePresence({
+          displayName: identityRef.current.displayName,
+          avatarColor: identityRef.current.avatarColor,
+          status: next,
+          isTalking: isTalkingRef.current,
+          talkingToUid: selectedTargetRef.current === 'ALL' ? null : selectedTargetRef.current,
+        });
+      }
       return next;
     });
   }, []);
 
-  // Start Hold-to-Talk transmission
   const startTalking = useCallback(async () => {
-    if (isTalkingRef.current) return;
+    if (isTalkingRef.current || !identityRef.current) return;
     const ctx = await ensureAudioContext();
 
     if (!micStreamRef.current) {
@@ -725,7 +658,6 @@ export function useWalkieTalkie() {
     }, 250);
 
     const target = selectedTargetRef.current;
-    // Enable outbound WebRTC tracks ONLY for targeted available friends
     for (const [uid, entry] of peersRef.current) {
       if (entry.outboundTrack) {
         const friend = rawFriendsRef.current.find((f) => f.uid === uid);
@@ -743,7 +675,6 @@ export function useWalkieTalkie() {
       talkingToUid: target === 'ALL' ? null : target,
     });
 
-    // Also record fallback audio clip for peers where WebRTC ICE hasn't reached 'connected'
     if (micStreamRef.current && typeof MediaRecorder !== 'undefined') {
       try {
         recordedChunksRef.current = [];
@@ -766,9 +697,8 @@ export function useWalkieTalkie() {
     }
   }, [ensureAudioContext, requestMicAndUnlockAudio]);
 
-  // Stop Hold-to-Talk transmission
   const stopTalking = useCallback(() => {
-    if (!isTalkingRef.current) return;
+    if (!isTalkingRef.current || !identityRef.current) return;
     isTalkingRef.current = false;
     setIsTalking(false);
 
@@ -849,7 +779,10 @@ export function useWalkieTalkie() {
               peerUid: target,
               peerName: targetLabel,
               peerColor: targetColor,
-              mode: peerNeedsClipFallback.length === 0 && targetFriends.length > 0 ? 'webrtc-live' : 'voice-clip',
+              mode:
+                peerNeedsClipFallback.length === 0 && targetFriends.length > 0
+                  ? 'webrtc-live'
+                  : 'voice-clip',
               durationMs,
               createdAt: Date.now(),
               audioDataUrl: dataUrl,
@@ -915,14 +848,11 @@ export function useWalkieTalkie() {
   );
 
   return {
-    identity,
-    updateProfile,
     micPermission,
     micError,
     speakerUnlocked,
-    needsStartupGate,
     requestMicAndUnlockAudio,
-    enterListenOnly,
+    unlockSpeakerOnly,
     status,
     toggleAvailability,
     transportMode,

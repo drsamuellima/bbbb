@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import type http from 'node:http';
+import { getAvatarColor } from '../shared/gameCatalog.ts';
+import { kvGet, kvSet } from './db.ts';
+import {
+  getFriendIdsForUser,
+  getProfileById,
+  mountShortDistanceRoutes,
+} from './shortDistanceApi.ts';
 import type {
   AvailabilityStatus,
   ClientSignalingWsMessage,
@@ -12,7 +17,7 @@ import type {
   WalkieUserPresence,
 } from '../shared/walkieTypes.ts';
 
-interface StoredProfile {
+interface LiveUserState {
   uid: string;
   code: string;
   displayName: string;
@@ -23,56 +28,10 @@ interface StoredProfile {
   lastSeen: number;
 }
 
-interface PersistedState {
-  profiles: Record<string, StoredProfile>;
-  codeToUid: Record<string, string>;
-  friendships: Record<string, string[]>;
-}
-
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'walkie-state.json');
-const MAX_AUDIO_DATA_URL_BYTES = 2 * 1024 * 1024; // 2 MB cap per clip
-
-function loadPersistedState(): PersistedState {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) as Partial<PersistedState>;
-      return {
-        profiles: parsed.profiles ?? {},
-        codeToUid: parsed.codeToUid ?? {},
-        friendships: parsed.friendships ?? {},
-      };
-    }
-  } catch {
-    // Fall back to fresh state if unreadable
-  }
-  return { profiles: {}, codeToUid: {}, friendships: {} };
-}
-
-const persisted = loadPersistedState();
-const profiles = new Map<string, StoredProfile>(Object.entries(persisted.profiles));
-const codeToUid = new Map<string, string>(Object.entries(persisted.codeToUid));
-const friendships = new Map<string, Set<string>>(
-  Object.entries(persisted.friendships).map(([k, arr]) => [k, new Set(arr)])
-);
-
-function saveStateSoon(): void {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const snapshot: PersistedState = {
-      profiles: Object.fromEntries(profiles),
-      codeToUid: Object.fromEntries(codeToUid),
-      friendships: Object.fromEntries(
-        Array.from(friendships.entries()).map(([k, set]) => [k, Array.from(set)])
-      ),
-    };
-    fs.writeFileSync(DATA_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
-  } catch {
-    // Non-fatal in read-only runtimes
-  }
-}
+const MAX_AUDIO_DATA_URL_BYTES = 2 * 1024 * 1024;
+const liveProfiles = new Map<string, LiveUserState>();
+const codeToUid = new Map<string, string>();
+const activeSockets = new Map<string, Set<WebSocket>>();
 
 function sanitizeText(input: unknown, maxLen: number, fallback: string): string {
   if (typeof input !== 'string') return fallback;
@@ -82,7 +41,7 @@ function sanitizeText(input: unknown, maxLen: number, fallback: string): string 
 
 function sanitizeCode(input: unknown): string {
   if (typeof input !== 'string') return '';
-  return input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  return input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 }
 
 function sanitizeStatus(input: unknown): AvailabilityStatus {
@@ -96,31 +55,13 @@ function isValidAudioDataUrl(input: unknown): input is string {
   return /^data:audio\/[a-zA-Z0-9.+-]+(;codecs=[^;]+)?;base64,[A-Za-z0-9+/=]+$/.test(input);
 }
 
-export function createWalkieExpressApp() {
-  const app = express();
-  app.use(express.json({ limit: '1mb' }));
-
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'chirp-walkie-talkie',
-      connectedUsers: activeSockets.size,
-      timestamp: Date.now(),
-    });
-  });
-
-  return app;
-}
-
-const activeSockets = new Map<string, Set<WebSocket>>();
-
-function sendMsg(ws: WebSocket, msg: ServerSignalingWsMessage): void {
+function sendMsg(ws: WebSocket, msg: ServerSignalingWsMessage | Record<string, unknown>): void {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(msg));
   }
 }
 
-function sendToUser(uid: string, msg: ServerSignalingWsMessage): void {
+function sendToUser(uid: string, msg: ServerSignalingWsMessage | Record<string, unknown>): void {
   const sockets = activeSockets.get(uid);
   if (!sockets) return;
   for (const sock of sockets) {
@@ -129,42 +70,94 @@ function sendToUser(uid: string, msg: ServerSignalingWsMessage): void {
 }
 
 function toPresence(uid: string): WalkieUserPresence | null {
-  const p = profiles.get(uid);
-  if (!p) return null;
+  const live = liveProfiles.get(uid);
+  const dbProfile = getProfileById(uid);
   const isOnline = (activeSockets.get(uid)?.size ?? 0) > 0;
+
+  if (!live && !dbProfile) return null;
+
   return {
-    uid: p.uid,
-    code: p.code,
-    displayName: p.displayName,
-    avatarColor: p.avatarColor,
+    uid,
+    code: live?.code ?? dbProfile?.walkieCode ?? uid.slice(0, 6).toUpperCase(),
+    displayName: live?.displayName ?? dbProfile?.displayName ?? 'Friend',
+    avatarColor: live?.avatarColor ?? dbProfile?.accentColor ?? getAvatarColor(dbProfile?.avatar ?? 'cartographer'),
     online: isOnline,
-    status: isOnline ? p.status : 'offline',
-    isTalking: isOnline ? p.isTalking : false,
-    talkingToUid: isOnline ? p.talkingToUid : null,
-    lastSeen: p.lastSeen,
+    status: isOnline ? (live?.status ?? 'available') : 'offline',
+    isTalking: isOnline ? Boolean(live?.isTalking) : false,
+    talkingToUid: isOnline ? (live?.talkingToUid ?? null) : null,
+    lastSeen: live?.lastSeen ?? Date.now(),
   };
 }
 
+function getUnifiedFriendUids(uid: string): string[] {
+  const dbFriends = getFriendIdsForUser(uid);
+  const walkieExtra = kvGet<string[]>(`wb:walkie_friends:${uid}`, []);
+  return Array.from(new Set([...dbFriends, ...walkieExtra])).filter((id) => id !== uid);
+}
+
 function getFriendsPresence(uid: string): WalkieUserPresence[] {
-  const friendIds = friendships.get(uid);
-  if (!friendIds) return [];
   const list: WalkieUserPresence[] = [];
-  for (const fid of friendIds) {
-    const presence = toPresence(fid);
-    if (presence) list.push(presence);
+  for (const fid of getUnifiedFriendUids(uid)) {
+    const p = toPresence(fid);
+    if (p) list.push(p);
   }
   return list.sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
 }
 
 function notifyFriendsOf(uid: string): void {
-  const friendIds = friendships.get(uid);
-  if (!friendIds) return;
-  for (const fid of friendIds) {
+  for (const fid of getUnifiedFriendUids(uid)) {
     sendToUser(fid, {
       type: 'friends_sync',
       friends: getFriendsPresence(fid),
     });
   }
+}
+
+export function createShortDistanceExpressApp() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'shortdistance-unified',
+      connectedUsers: activeSockets.size,
+      timestamp: Date.now(),
+    });
+  });
+
+  mountShortDistanceRoutes(app, {
+    isOnline: (uid) => (activeSockets.get(uid)?.size ?? 0) > 0,
+    getRadioStatus: (uid) => {
+      const online = (activeSockets.get(uid)?.size ?? 0) > 0;
+      if (!online) return 'offline';
+      return liveProfiles.get(uid)?.status ?? 'available';
+    },
+    isTalking: (uid) => {
+      const online = (activeSockets.get(uid)?.size ?? 0) > 0;
+      return online ? Boolean(liveProfiles.get(uid)?.isTalking) : false;
+    },
+    notifyRoomUpdated: (roomCode) => {
+      for (const [, sockets] of activeSockets) {
+        for (const s of sockets) {
+          sendMsg(s, { type: 'room_updated', roomCode });
+        }
+      }
+    },
+    notifyChatUpdated: (userIds) => {
+      for (const uid of userIds) {
+        sendToUser(uid, { type: 'chat_updated' });
+      }
+    },
+    notifyFriendsUpdated: (userIds) => {
+      for (const uid of userIds) {
+        sendToUser(uid, { type: 'friends_sync', friends: getFriendsPresence(uid) });
+        sendToUser(uid, { type: 'friends_updated' });
+      }
+    },
+  });
+
+  return app;
 }
 
 export function attachWalkieSignaling(server: http.Server): WebSocketServer {
@@ -194,7 +187,7 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           }
           activeSockets.get(uid)!.add(ws);
 
-          const profile: StoredProfile = {
+          const live: LiveUserState = {
             uid,
             code,
             displayName: sanitizeText(msg.displayName, 28, 'Friend'),
@@ -204,10 +197,8 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
             talkingToUid: null,
             lastSeen: Date.now(),
           };
-          profiles.set(uid, profile);
+          liveProfiles.set(uid, live);
           codeToUid.set(code, uid);
-          if (!friendships.has(uid)) friendships.set(uid, new Set());
-          saveStateSoon();
 
           sendMsg(ws, {
             type: 'registered',
@@ -219,7 +210,7 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
         }
 
         if (!boundUid) return;
-        const me = profiles.get(boundUid);
+        const me = liveProfiles.get(boundUid);
         if (!me) return;
 
         if (msg.type === 'presence_update') {
@@ -229,35 +220,43 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           me.isTalking = Boolean(msg.isTalking);
           me.talkingToUid = typeof msg.talkingToUid === 'string' ? msg.talkingToUid.slice(0, 64) : null;
           me.lastSeen = Date.now();
-          profiles.set(boundUid, me);
+          liveProfiles.set(boundUid, me);
           notifyFriendsOf(boundUid);
           return;
         }
 
         if (msg.type === 'add_friend_by_code') {
-          const targetCode = sanitizeCode(msg.targetCode);
-          if (!targetCode) {
-            sendMsg(ws, { type: 'friend_error', message: 'Enter a valid walkie code.' });
+          const rawCode = sanitizeCode(msg.targetCode);
+          const stripped = rawCode.replace(/^WB/, '');
+          if (!stripped) {
+            sendMsg(ws, { type: 'friend_error', message: 'Enter a valid walkie or friend code.' });
             return;
           }
-          const targetUid = codeToUid.get(targetCode);
+
+          const targetUid =
+            codeToUid.get(rawCode) ??
+            codeToUid.get(stripped) ??
+            kvGet<string | null>(`wb:walkie_lookup:${stripped}`, null) ??
+            kvGet<string | null>(`wb:code_lookup:WB-${stripped}`, null);
+
           if (!targetUid) {
             sendMsg(ws, {
               type: 'friend_error',
-              message: `No user found with code ${targetCode}. Ask your friend to open Chirp first.`,
+              message: `No user found with code ${rawCode}.`,
             });
             return;
           }
           if (targetUid === boundUid) {
-            sendMsg(ws, { type: 'friend_error', message: 'That is your own walkie code.' });
+            sendMsg(ws, { type: 'friend_error', message: 'That is your own code.' });
             return;
           }
 
-          if (!friendships.has(boundUid)) friendships.set(boundUid, new Set());
-          if (!friendships.has(targetUid)) friendships.set(targetUid, new Set());
-          friendships.get(boundUid)!.add(targetUid);
-          friendships.get(targetUid)!.add(boundUid);
-          saveStateSoon();
+          const aList = new Set(kvGet<string[]>(`wb:friends:${boundUid}`, []));
+          const bList = new Set(kvGet<string[]>(`wb:friends:${targetUid}`, []));
+          aList.add(targetUid);
+          bList.add(boundUid);
+          kvSet(`wb:friends:${boundUid}`, Array.from(aList));
+          kvSet(`wb:friends:${targetUid}`, Array.from(bList));
 
           const targetPresence = toPresence(targetUid);
           if (targetPresence) {
@@ -265,23 +264,32 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           }
           sendToUser(boundUid, { type: 'friends_sync', friends: getFriendsPresence(boundUid) });
           sendToUser(targetUid, { type: 'friends_sync', friends: getFriendsPresence(targetUid) });
+          sendToUser(boundUid, { type: 'friends_updated' });
+          sendToUser(targetUid, { type: 'friends_updated' });
           return;
         }
 
         if (msg.type === 'remove_friend') {
           const targetUid = sanitizeText(msg.targetUid, 64, '');
           if (!targetUid) return;
-          friendships.get(boundUid)?.delete(targetUid);
-          friendships.get(targetUid)?.delete(boundUid);
-          saveStateSoon();
+          kvSet(
+            `wb:friends:${boundUid}`,
+            kvGet<string[]>(`wb:friends:${boundUid}`, []).filter((id) => id !== targetUid)
+          );
+          kvSet(
+            `wb:friends:${targetUid}`,
+            kvGet<string[]>(`wb:friends:${targetUid}`, []).filter((id) => id !== boundUid)
+          );
           sendToUser(boundUid, { type: 'friends_sync', friends: getFriendsPresence(boundUid) });
           sendToUser(targetUid, { type: 'friends_sync', friends: getFriendsPresence(targetUid) });
+          sendToUser(boundUid, { type: 'friends_updated' });
+          sendToUser(targetUid, { type: 'friends_updated' });
           return;
         }
 
         if (msg.type === 'webrtc_signal') {
           const toUid = sanitizeText(msg.toUid, 64, '');
-          if (!toUid || !friendships.get(boundUid)?.has(toUid)) return;
+          if (!toUid || !getUnifiedFriendUids(boundUid).includes(toUid)) return;
           sendToUser(toUid, {
             type: 'webrtc_signal',
             fromUid: boundUid,
@@ -308,14 +316,12 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
             createdAt: Date.now(),
           };
 
-          const myFriends = friendships.get(boundUid);
-          if (!myFriends) return;
-
+          const myFriends = getUnifiedFriendUids(boundUid);
           if (clip.toUid === 'ALL') {
             for (const fid of myFriends) {
               sendToUser(fid, { type: 'voice_clip', clip });
             }
-          } else if (myFriends.has(clip.toUid)) {
+          } else if (myFriends.includes(clip.toUid)) {
             sendToUser(clip.toUid, { type: 'voice_clip', clip });
           }
         }
@@ -331,12 +337,12 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
         set.delete(ws);
         if (set.size === 0) {
           activeSockets.delete(boundUid);
-          const profile = profiles.get(boundUid);
+          const profile = liveProfiles.get(boundUid);
           if (profile) {
             profile.isTalking = false;
             profile.talkingToUid = null;
             profile.lastSeen = Date.now();
-            profiles.set(boundUid, profile);
+            liveProfiles.set(boundUid, profile);
           }
         }
       }
