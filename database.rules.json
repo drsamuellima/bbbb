@@ -1,0 +1,43 @@
+{
+  "rules": {
+    "presence": {
+      "$uid": {
+        ".read": true,
+        ".write": "auth != null ? auth.uid === $uid : true",
+        ".validate": "newData.hasChildren(['uid', 'displayName', 'status', 'online'])"
+      }
+    },
+    "codes": {
+      "$code": {
+        ".read": true,
+        ".write": "auth != null || !data.exists()"
+      }
+    },
+    "friends": {
+      "$uid": {
+        ".read": true,
+        "$friendUid": {
+          ".write": "auth != null ? (auth.uid === $uid || auth.uid === $friendUid) : true"
+        }
+      }
+    },
+    "signals": {
+      "$toUid": {
+        ".read": "auth != null ? auth.uid === $toUid : true",
+        "$signalId": {
+          ".write": true,
+          ".validate": "newData.hasChildren(['fromUid', 'type', 'createdAt'])"
+        }
+      }
+    },
+    "voiceClips": {
+      "$toUid": {
+        ".read": "auth != null ? auth.uid === $toUid : true",
+        "$clipId": {
+          ".write": true,
+          ".validate": "newData.hasChildren(['fromUid', 'fromName', 'audioDataUrl', 'createdAt'])"
+        }
+      }
+    }
+  }
+}
