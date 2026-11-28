@@ -518,13 +518,30 @@ export function FriendsChatView({
                         className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
-                          className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm ${
+                          className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
                             isMine
                               ? 'bg-[#121316] text-white rounded-br-md'
                               : 'bg-white border border-[#E5E3DC] text-[#121316] rounded-bl-md'
                           }`}
                         >
                           <p>{m.text}</p>
+                          {m.audioVoiceDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const audio = new Audio(m.audioVoiceDataUrl);
+                                void audio.play().catch(() => {});
+                              }}
+                              className={`min-h-[32px] px-2.5 rounded-xl font-display font-bold text-xs flex items-center gap-1.5 transition-colors ${
+                                isMine
+                                  ? 'bg-white/15 hover:bg-white/25 text-white'
+                                  : 'bg-[#F6F5F1] hover:bg-[#ECEAE2] text-[#121316]'
+                              }`}
+                            >
+                              <Volume2 className="w-3.5 h-3.5 text-[#FF441F]" />
+                              <span>Play Trained Voice</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

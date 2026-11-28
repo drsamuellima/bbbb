@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Award, Check, Copy, Radio, Save, Sparkles, Trophy, Users } from 'lucide-react';
+import { Award, Check, Copy, Mic, Music2, Radio, Save, Sparkles, Trophy, Users, Volume2 } from 'lucide-react';
 import { AVATAR_OPTIONS, getAvatarImage } from '../../shared/gameCatalog';
 import { apiRequest } from '../lib/apiClient';
+import {
+  playRadioJoinSound,
+  RADIO_JOIN_SOUNDS,
+  RADIO_SOUND_THEMES,
+  type RadioSoundTheme,
+} from '../lib/audioSfx';
+import { PWAInstallButton } from './PWAInstallBanner';
 import type { ProfileStats, UserProfile } from '../../shared/shortDistanceTypes';
 
 interface ProfileViewProps {
@@ -21,11 +28,18 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
   const [mood, setMood] = useState(profile.mood);
   const [accentColor, setAccentColor] = useState(profile.accentColor);
   const [radioAutoPlay, setRadioAutoPlay] = useState(profile.radioAutoPlay);
+  const [radioJoinSound, setRadioJoinSound] = useState(profile.radioJoinSound || 'cb-chirp');
+  const [soundThemeFilter, setSoundThemeFilter] = useState<'All' | RadioSoundTheme>('All');
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
 
   const [stats, setStats] = useState<ProfileStats | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'training' | 'success' | 'err'>('idle');
+  const [voiceSecs, setVoiceSecs] = useState(0);
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     void apiRequest<{ stats: ProfileStats }>('/api/profile/stats')
@@ -48,6 +62,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
           mood,
           accentColor,
           radioAutoPlay,
+          radioJoinSound,
         }),
       });
       onProfileUpdated(res.profile);
@@ -68,6 +83,101 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
     }
   };
 
+  const handlePreviewSound = (soundId: string) => {
+    setPreviewingId(soundId);
+    void playRadioJoinSound(null, soundId);
+    window.setTimeout(() => {
+      setPreviewingId((cur) => (cur === soundId ? null : cur));
+    }, 550);
+  };
+
+  const handleStartVoiceTraining = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceFeedback('Microphone is not supported in this browser.');
+      setVoiceState('err');
+      return;
+    }
+    setVoiceState('recording');
+    setVoiceSecs(0);
+    setVoiceFeedback(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+
+      mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        setVoiceState('training');
+        setVoiceFeedback('Training AI voice persona with Gemini...');
+
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) {
+            setVoiceState('err');
+            setVoiceFeedback('Failed to read voice recording.');
+            return;
+          }
+          try {
+            const res = await apiRequest<{ profile: UserProfile; voiceStylePrompt: string }>(
+              '/api/profile/voice-train',
+              {
+                method: 'POST',
+                body: JSON.stringify({ audioDataUrl: dataUrl }),
+              }
+            );
+            onProfileUpdated(res.profile);
+            setVoiceState('success');
+            setVoiceFeedback(`Voice successfully trained! Style: "${res.voiceStylePrompt}"`);
+          } catch (err) {
+            setVoiceState('err');
+            setVoiceFeedback(err instanceof Error ? err.message : 'Voice training failed.');
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      mediaRecorder.start();
+      let s = 0;
+      const timer = window.setInterval(() => {
+        s += 1;
+        setVoiceSecs(s);
+        if (s >= 15) {
+          window.clearInterval(timer);
+          if (mediaRecorder.state === 'recording') {
+            mediaRecorder.stop();
+          }
+        }
+      }, 1000);
+
+      (window as unknown as { __voiceTimer?: number; __voiceRecorder?: MediaRecorder }).__voiceTimer = timer;
+      (window as unknown as { __voiceRecorder?: MediaRecorder }).__voiceRecorder = mediaRecorder;
+    } catch (err) {
+      setVoiceState('err');
+      setVoiceFeedback(err instanceof Error ? err.message : 'Could not access microphone.');
+    }
+  };
+
+  const handleStopVoiceTrainingEarly = () => {
+    const rec = (window as unknown as { __voiceRecorder?: MediaRecorder }).__voiceRecorder;
+    const t = (window as unknown as { __voiceTimer?: number }).__voiceTimer;
+    if (t) window.clearInterval(t);
+    if (rec && rec.state === 'recording') {
+      rec.stop();
+    }
+  };
+
+  const filteredSounds =
+    soundThemeFilter === 'All'
+      ? RADIO_JOIN_SOUNDS
+      : RADIO_JOIN_SOUNDS.filter((s) => s.theme === soundThemeFilter);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Left: Profile Hero & Live Stats */}
@@ -82,14 +192,20 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
             />
             <div className="min-w-0">
               <h2 className="font-display text-2xl font-extrabold truncate">{displayName}</h2>
-              <p className="text-xs text-[#A1A4AE] mt-0.5">{locationLabel} · {mood}</p>
+              <p className="text-xs text-[#A1A4AE] mt-0.5">
+                {locationLabel} · {mood}
+              </p>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleCopyFriendCode()}
                   className="min-h-[36px] px-3 rounded-xl bg-white/10 hover:bg-white/20 font-mono text-xs font-bold flex items-center gap-1.5 tabular-nums"
                 >
-                  {copiedCode ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedCode ? (
+                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
                   {profile.friendCode}
                 </button>
                 <span className="font-mono text-xs text-[#A1A4AE]">
@@ -101,14 +217,17 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
 
           <p className="mt-4 text-xs sm:text-sm text-[#D1D5DB] leading-relaxed">{bio}</p>
 
-          <button
-            type="button"
-            onClick={onOpenRadio}
-            className="mt-5 w-full min-h-[46px] rounded-2xl bg-[#FF441F] hover:bg-[#E63814] text-white font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-          >
-            <Radio className="w-4 h-4" />
-            Open Walkie-Talkie Radio
-          </button>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenRadio}
+              className="flex-1 min-h-[46px] px-4 rounded-2xl bg-[#FF441F] hover:bg-[#E63814] text-white font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <Radio className="w-4 h-4" />
+              Open Walkie Radio
+            </button>
+            <PWAInstallButton />
+          </div>
         </section>
 
         {/* Stats Grid */}
@@ -144,7 +263,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
         </section>
       </div>
 
-      {/* Right: Full Profile Config Editor */}
+      {/* Right: Full Profile Config Editor + Radio Join Alert Sound Filter Picker */}
       <form
         onSubmit={handleSave}
         className="lg:col-span-7 bg-white border border-[#E5E3DC] rounded-3xl p-5 sm:p-6 shadow-sm space-y-5"
@@ -154,7 +273,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
             Profile &amp; Radio Settings
           </h3>
           <p className="text-xs text-[#64666E] mt-0.5">
-            Customize your portrait, call-sign, mood, and Walkie-Talkie radio behavior.
+            Customize your portrait, call-sign, mood, and custom radio join alert clips.
           </p>
         </div>
 
@@ -193,7 +312,10 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="prof-name" className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5">
+            <label
+              htmlFor="prof-name"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5"
+            >
               Display Name
             </label>
             <input
@@ -206,7 +328,10 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
             />
           </div>
           <div>
-            <label htmlFor="prof-loc" className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5">
+            <label
+              htmlFor="prof-loc"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5"
+            >
               City / Label
             </label>
             <input
@@ -221,7 +346,10 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
         </div>
 
         <div>
-          <label htmlFor="prof-bio" className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5">
+          <label
+            htmlFor="prof-bio"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-1.5"
+          >
             Bio
           </label>
           <textarea
@@ -256,6 +384,158 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
           </div>
         </div>
 
+        {/* Custom Theme-Filtered Radio Join Alert Sounds */}
+        <div className="border-t border-[#E5E3DC] pt-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Music2 className="w-4 h-4 text-[#FF441F]" />
+              <span className="font-display font-bold text-sm text-[#121316]">
+                Friend Joins Radio Alert Sound
+              </span>
+            </div>
+            <span className="text-[11px] font-mono text-[#64666E]">
+              {RADIO_JOIN_SOUNDS.find((s) => s.id === radioJoinSound)?.name ?? 'CB Squelch Pop'}
+            </span>
+          </div>
+
+          {/* Theme Filter Buttons */}
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            {RADIO_SOUND_THEMES.map((theme) => (
+              <button
+                key={theme}
+                type="button"
+                onClick={() => setSoundThemeFilter(theme)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap border transition-colors ${
+                  soundThemeFilter === theme
+                    ? 'bg-[#121316] text-white border-[#121316]'
+                    : 'bg-[#F6F5F1] text-[#64666E] border-[#E5E3DC] hover:text-[#121316]'
+                }`}
+              >
+                {theme}
+              </button>
+            ))}
+          </div>
+
+          {/* Theme Audio Clip Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-0.5">
+            {filteredSounds.map((sound) => {
+              const selected = radioJoinSound === sound.id;
+              const isPreviewing = previewingId === sound.id;
+              return (
+                <div
+                  key={sound.id}
+                  className={`rounded-2xl border p-2.5 flex items-center justify-between gap-2 transition-all ${
+                    selected
+                      ? 'bg-[#FFF3F0] border-[#FF441F]'
+                      : 'bg-[#F6F5F1] border-[#E5E3DC]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRadioJoinSound(sound.id);
+                      handlePreviewSound(sound.id);
+                    }}
+                    className="flex-1 min-w-0 min-h-[44px] text-left px-1"
+                  >
+                    <p className="font-display font-bold text-xs text-[#121316] truncate">
+                      {sound.name}
+                    </p>
+                    <p className="text-[11px] text-[#64666E] truncate">
+                      {sound.theme} · {sound.description}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewSound(sound.id)}
+                    aria-label={`Preview ${sound.name}`}
+                    className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+                      isPreviewing
+                        ? 'bg-[#FF441F] text-white'
+                        : 'bg-white border border-[#E5E3DC] text-[#121316] hover:bg-[#ECEAE2]'
+                    }`}
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Train Your Own Voice (15s Voice Clone for Chat Read-Out) */}
+        <div className="border-t border-[#E5E3DC] pt-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Mic className="w-4 h-4 text-[#FF441F]" />
+              <span className="font-display font-bold text-sm text-[#121316]">
+                Train Your Voice (15s AI Voice Clone)
+              </span>
+            </div>
+            <span className="text-[11px] font-mono text-[#64666E]">
+              {profile.voiceTrained ? 'Trained & Active' : 'Not Trained'}
+            </span>
+          </div>
+
+          <div className="rounded-2xl bg-[#F6F5F1] border border-[#E5E3DC] p-4 space-y-3">
+            <p className="text-xs text-[#64666E] leading-relaxed">
+              Record a 15-second voice sample. Every text message you send in chat will automatically read out in your own trained voice using Gemini TTS! Friends will also hear your voice when texting you.
+            </p>
+
+            {profile.voiceStylePrompt && (
+              <p className="text-xs font-medium text-[#059669] bg-[#ECFDF5] border border-[#10B981]/30 rounded-xl px-3 py-2">
+                Active Voice Style: &ldquo;{profile.voiceStylePrompt}&rdquo;
+              </p>
+            )}
+
+            {voiceFeedback && (
+              <p
+                className={`text-xs font-medium px-3 py-2 rounded-xl ${
+                  voiceState === 'success'
+                    ? 'bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30'
+                    : voiceState === 'err'
+                      ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#DC2626]/30'
+                      : 'bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/30'
+                }`}
+              >
+                {voiceFeedback}
+              </p>
+            )}
+
+            <div className="flex items-center gap-2">
+              {voiceState === 'recording' ? (
+                <button
+                  type="button"
+                  onClick={handleStopVoiceTrainingEarly}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-display font-bold text-xs flex items-center justify-center gap-2 animate-pulse"
+                >
+                  <Mic className="w-4 h-4" />
+                  Recording... ({voiceSecs}s / 15s) — Tap to Finish
+                </button>
+              ) : voiceState === 'training' ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#121316] text-white font-display font-bold text-xs flex items-center justify-center gap-2 opacity-75"
+                >
+                  <Sparkles className="w-4 h-4 animate-spin text-[#FF441F]" />
+                  Training Voice Persona with Gemini...
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleStartVoiceTraining()}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#121316] hover:bg-[#FF441F] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Mic className="w-4 h-4 text-[#FF441F]" />
+                  {profile.voiceTrained ? 'Re-record 15s Voice Sample' : 'Record 15s Voice Sample'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
           <div>
             <span className="block text-xs font-semibold uppercase tracking-wider text-[#64666E] mb-2">
@@ -269,7 +549,9 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
                   onClick={() => setAccentColor(c)}
                   aria-label={`Select accent color ${c}`}
                   className={`w-9 h-9 rounded-full ${
-                    accentColor === c ? 'ring-2 ring-offset-2 ring-[#121316] scale-110' : 'opacity-80'
+                    accentColor === c
+                      ? 'ring-2 ring-offset-2 ring-[#121316] scale-110'
+                      : 'opacity-80'
                   }`}
                   style={{ backgroundColor: c }}
                 />
@@ -293,7 +575,7 @@ export function ProfileView({ profile, onProfileUpdated, onOpenRadio }: ProfileV
         <div className="flex items-center justify-between gap-3 pt-2">
           {savedNotice ? (
             <span className="text-xs font-bold text-[#059669] flex items-center gap-1.5">
-              <Check className="w-4 h-4" /> Profile saved!
+              <Check className="w-4 h-4" /> Profile &amp; alert sound saved!
             </span>
           ) : (
             <span />

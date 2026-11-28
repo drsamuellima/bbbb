@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { BellOff, Check, Copy, ExternalLink, Plus, Radio, Trash2, Users, Volume2 } from 'lucide-react';
+import { BellOff, Check, Copy, ExternalLink, Headphones, Plus, Radio, Trash2, Users, Volume2 } from 'lucide-react';
+import { formatPanPosition } from '../lib/spatialAudio';
 import type { FriendView } from '../../shared/walkieTypes';
 
 interface FriendsStripProps {
@@ -11,6 +12,8 @@ interface FriendsStripProps {
   onRemoveFriend: (uid: string) => Promise<void>;
   friendFeedback: { type: 'ok' | 'err'; text: string } | null;
   onClearFeedback: () => void;
+  spatialAudioEnabled: boolean;
+  onAuditionFriendSpatial: (friend: FriendView) => Promise<void>;
 }
 
 export function FriendsStrip({
@@ -22,6 +25,8 @@ export function FriendsStrip({
   onRemoveFriend,
   friendFeedback,
   onClearFeedback,
+  spatialAudioEnabled,
+  onAuditionFriendSpatial,
 }: FriendsStripProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [codeInput, setCodeInput] = useState('');
@@ -219,28 +224,42 @@ export function FriendsStrip({
                           <BellOff className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
                         )}
                       </div>
-                      <p className="text-xs text-[#64666E] truncate">
+                      <p className="text-xs text-[#64666E] truncate tabular-nums">
                         {isFriendTalking
-                          ? 'Talking now...'
+                          ? 'Talking now'
                           : !friend.online
                             ? 'Offline'
                             : isDnd
                               ? 'Do Not Disturb'
                               : friend.webrtcState === 'connected'
-                                ? 'Live WebRTC ready'
-                                : 'Online · Instant voice'}
+                                ? 'Live WebRTC'
+                                : 'Online'}
+                        {' · '}
+                        Closeness {friend.friendshipStrength}%
+                        {spatialAudioEnabled ? ` · ${formatPanPosition(friend.spatialPan)}` : ''}
                       </p>
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => void onRemoveFriend(friend.uid)}
-                    aria-label={`Remove ${friend.displayName}`}
-                    className="min-w-[44px] min-h-[44px] rounded-xl text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center transition-colors shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void onAuditionFriendSpatial(friend)}
+                      title={`Test stereo pan (${formatPanPosition(friend.spatialPan)})`}
+                      aria-label={`Test spatial audio position for ${friend.displayName}`}
+                      className="min-w-[44px] min-h-[44px] rounded-xl text-[#64666E] hover:text-[#FF441F] hover:bg-[#FFF3F0] flex items-center justify-center transition-colors"
+                    >
+                      <Headphones className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onRemoveFriend(friend.uid)}
+                      aria-label={`Remove ${friend.displayName}`}
+                      className="min-w-[44px] min-h-[44px] rounded-xl text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               );
             })}

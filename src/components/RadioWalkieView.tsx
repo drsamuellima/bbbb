@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Bell, BellOff, Database, Mic, Radio, ShieldCheck, Volume2 } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  BellRing,
+  Database,
+  Headphones,
+  Mic,
+  PictureInPicture2,
+  Radio,
+  ShieldCheck,
+  Volume2,
+} from 'lucide-react';
 import { ActivityFeed } from './ActivityFeed';
 import { FirebaseSetupDrawer } from './FirebaseSetupDrawer';
 import { FriendsStrip } from './FriendsStrip';
@@ -22,6 +33,9 @@ interface RadioWalkieViewProps {
   onUnlockSpeaker: () => Promise<void>;
   status: AvailabilityStatus;
   onToggleStatus: () => void;
+  spatialAudioEnabled: boolean;
+  onToggleSpatialAudio: () => void;
+  onAuditionFriendSpatial: (friend: FriendView) => Promise<void>;
   transportMode: TransportMode;
   isConnected: boolean;
   friends: FriendView[];
@@ -29,6 +43,13 @@ interface RadioWalkieViewProps {
   selectedTargetUid: string | 'ALL';
   onSelectTarget: (uid: string | 'ALL') => void;
   isTalking: boolean;
+  isHandsFreeLive: boolean;
+  onToggleHandsFreeLive: () => Promise<void>;
+  pipSupported: boolean;
+  pipActive: boolean;
+  onOpenFloatingRadio: () => Promise<void>;
+  notificationPermission: NotificationPermission;
+  onRequestNotifications: () => Promise<NotificationPermission>;
   talkingSeconds: number;
   onStartTalking: () => Promise<void>;
   onStopTalking: () => void;
@@ -52,6 +73,9 @@ export function RadioWalkieView({
   onUnlockSpeaker,
   status,
   onToggleStatus,
+  spatialAudioEnabled,
+  onToggleSpatialAudio,
+  onAuditionFriendSpatial,
   transportMode,
   isConnected,
   friends,
@@ -59,6 +83,13 @@ export function RadioWalkieView({
   selectedTargetUid,
   onSelectTarget,
   isTalking,
+  isHandsFreeLive,
+  onToggleHandsFreeLive,
+  pipSupported,
+  pipActive,
+  onOpenFloatingRadio,
+  notificationPermission,
+  onRequestNotifications,
   talkingSeconds,
   onStartTalking,
   onStopTalking,
@@ -114,12 +145,26 @@ export function RadioWalkieView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleSpatialAudio}
+            aria-pressed={spatialAudioEnabled}
+            className={`min-h-[44px] px-3.5 rounded-2xl font-display font-bold text-xs sm:text-sm flex items-center gap-2 border whitespace-nowrap shrink-0 transition-all ${
+              spatialAudioEnabled
+                ? 'bg-[#121316] text-white border-[#121316]'
+                : 'bg-[#F6F5F1] text-[#64666E] border-[#E5E3DC] hover:text-[#121316]'
+            }`}
+          >
+            <Headphones className={`w-4 h-4 ${spatialAudioEnabled ? 'text-[#FF441F]' : ''}`} />
+            <span>{spatialAudioEnabled ? 'Spatial On' : 'Centered'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleStatus}
             aria-pressed={isDnd}
-            className={`min-h-[44px] px-3.5 rounded-2xl font-display font-bold text-xs sm:text-sm flex items-center gap-2 border transition-all ${
+            className={`min-h-[44px] px-3.5 rounded-2xl font-display font-bold text-xs sm:text-sm flex items-center gap-2 border whitespace-nowrap shrink-0 transition-all ${
               isDnd
                 ? 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]'
                 : 'bg-[#ECFDF5] text-[#065F46] border-[#10B981]/50 hover:bg-[#D1FAE5]'
@@ -140,7 +185,7 @@ export function RadioWalkieView({
         </div>
       </div>
 
-      {/* Startup / Inline Microphone Permission & Speaker Autoplay Prompt */}
+      {/* Inline Microphone Permission & Speaker Autoplay Prompt */}
       {micPermission !== 'granted' && (
         <div className="bg-[#121316] text-white rounded-3xl p-5 sm:p-6 border border-[#262932] shadow-md">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -152,7 +197,7 @@ export function RadioWalkieView({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#A1A4AE] leading-relaxed">
-                Grant mic permission once to speak live with friends and unlock automatic speaker playback without answering calls. Your mic stays muted unless Hold to Talk is pressed.
+                Grant mic permission once to speak live with friends and unlock automatic speaker playback without answering calls. Your mic stays muted unless talking.
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-[#D1D5DB]">
                 <span className="inline-flex items-center gap-1">
@@ -194,6 +239,8 @@ export function RadioWalkieView({
             onRemoveFriend={onRemoveFriend}
             friendFeedback={friendFeedback}
             onClearFeedback={onClearFeedback}
+            spatialAudioEnabled={spatialAudioEnabled}
+            onAuditionFriendSpatial={onAuditionFriendSpatial}
           />
 
           <div className="hidden lg:block">
@@ -211,9 +258,12 @@ export function RadioWalkieView({
             waveformBars={waveformBars}
             speakerUnlocked={speakerUnlocked}
             onUnlockSpeaker={() => void onUnlockSpeaker()}
+            spatialAudioEnabled={spatialAudioEnabled}
+            friends={friends}
+            selectedTargetUid={selectedTargetUid}
           />
 
-          <div className="bg-white border border-[#E5E3DC] rounded-3xl p-4 sm:p-6 shadow-sm">
+          <div className="bg-white border border-[#E5E3DC] rounded-3xl p-4 sm:p-6 shadow-sm space-y-5">
             <HoldToTalkButton
               isTalking={isTalking}
               talkingSeconds={talkingSeconds}
@@ -225,6 +275,78 @@ export function RadioWalkieView({
               onStopTalking={onStopTalking}
               onRequestMic={onRequestMic}
             />
+
+            {/* Out-of-Browser Controls: Hands-Free Live Mic, Floating Pop-Out Radio, Lock-Screen / OS Alerts */}
+            <div className="border-t border-[#E5E3DC] pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Headphones className="w-4 h-4 text-[#FF441F]" />
+                  <span className="font-display font-bold text-xs sm:text-sm text-[#121316]">
+                    Speak &amp; Listen Out of Browser
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-[#64666E]">
+                  {isHandsFreeLive ? 'BACKGROUND MIC ON' : 'STANDBY'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void onToggleHandsFreeLive()}
+                  className={`min-h-[48px] px-4 rounded-2xl border font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
+                    isHandsFreeLive
+                      ? 'bg-[#FF441F] text-white border-[#FF441F] shadow-md shadow-[#FF441F]/25'
+                      : 'bg-[#F6F5F1] hover:bg-[#ECEAE2] text-[#121316] border-[#E5E3DC]'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                  {isHandsFreeLive ? 'Stop Hands-Free Mic' : 'Keep Mic Live (Out of Browser)'}
+                </button>
+
+                {pipSupported ? (
+                  <button
+                    type="button"
+                    onClick={() => void onOpenFloatingRadio()}
+                    className={`min-h-[48px] px-4 rounded-2xl border font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors ${
+                      pipActive
+                        ? 'bg-[#10B981] text-white border-[#10B981]'
+                        : 'bg-[#121316] hover:bg-[#23252C] text-white border-[#121316]'
+                    }`}
+                  >
+                    <PictureInPicture2 className="w-4 h-4" />
+                    {pipActive ? 'Floating Radio Open' : 'Pop Out Mini Radio'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void onRequestNotifications()}
+                    disabled={notificationPermission === 'granted'}
+                    className="min-h-[48px] px-4 rounded-2xl border border-[#E5E3DC] bg-[#F6F5F1] hover:bg-[#ECEAE2] text-[#121316] font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <BellRing className="w-4 h-4 text-[#FF441F]" />
+                    {notificationPermission === 'granted'
+                      ? 'Background Alerts Enabled'
+                      : 'Enable Background Alerts'}
+                  </button>
+                )}
+              </div>
+
+              {pipSupported && notificationPermission !== 'granted' && (
+                <button
+                  type="button"
+                  onClick={() => void onRequestNotifications()}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F6F5F1] hover:bg-[#ECEAE2] text-[#121316] text-xs font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-[#FF441F]" />
+                  Enable OS notifications when friends join or talk in background
+                </button>
+              )}
+
+              <p className="text-[11px] text-[#64666E] leading-relaxed">
+                Turn on <strong>Keep Mic Live</strong> or use your headset Play/Pause button to keep talking when you switch tabs or leave the browser. On desktop Chrome/Edge, <strong>Pop Out Mini Radio</strong> floats Hold-to-Talk over any app.
+              </p>
+            </div>
           </div>
 
           <div className="lg:hidden">

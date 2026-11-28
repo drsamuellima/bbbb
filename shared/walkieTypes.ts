@@ -12,6 +12,8 @@ export interface WalkieUserPresence {
   isTalking: boolean;
   talkingToUid: string | null; // null when broadcasting to all friends, or specific friend uid
   lastSeen: number;
+  friendshipStrength?: number; // 0..100 computed from interaction frequency
+  interactionCount?: number;
 }
 
 export interface FriendRecord {
@@ -29,6 +31,9 @@ export interface FriendView extends FriendRecord {
   talkingToUid: string | null;
   lastSeen: number;
   webrtcState: RTCPeerConnectionState | 'idle';
+  friendshipStrength: number;
+  interactionCount: number;
+  spatialPan: number; // -1 (left) to +1 (right), 0 when spatial off
 }
 
 export type SignalPayload =

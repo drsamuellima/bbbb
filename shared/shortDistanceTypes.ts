@@ -24,6 +24,9 @@ export interface UserProfile {
   mood: string;
   accentColor: string;
   radioAutoPlay: boolean;
+  radioJoinSound: string;
+  voiceTrained?: boolean;
+  voiceStylePrompt?: string;
   createdAt: string;
 }
 
@@ -50,6 +53,8 @@ export interface FriendSummary {
   radioStatus: 'available' | 'dnd' | 'offline';
   isTalking: boolean;
   lastSeenAt: string;
+  friendshipStrength?: number;
+  interactionCount?: number;
 }
 
 export interface FriendRequestItem {
@@ -81,6 +86,7 @@ export interface ChatMessageItem {
   text: string;
   kind: 'text' | 'nudge' | 'game_invite';
   gameInvite?: ChatGameInvite;
+  audioVoiceDataUrl?: string;
   createdAt: string;
 }
 

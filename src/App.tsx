@@ -4,6 +4,7 @@ import { getAvatarImage } from '../shared/gameCatalog';
 import { CoupleGameArena } from './components/CoupleGameArena';
 import { FriendsChatView } from './components/FriendsChatView';
 import { GamesHubView } from './components/GamesHubView';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { ProfileView } from './components/ProfileView';
 import { RadioWalkieView } from './components/RadioWalkieView';
 import { WordBattleArena } from './components/WordBattleArena';
@@ -29,7 +30,6 @@ export default function App() {
   const [friendsSyncSignal, setFriendsSyncSignal] = useState(0);
   const [chatSyncSignal, setChatSyncSignal] = useState(0);
 
-  // Initialize / resume ShortDistance session
   useEffect(() => {
     let cancelled = false;
     void apiRequest<{ profile: UserProfile }>('/api/session', { method: 'POST', body: '{}' })
@@ -38,7 +38,6 @@ export default function App() {
         setInMemorySessionToken(res.profile.sessionToken);
         setProfile(res.profile);
 
-        // Handle ?add=CODE invite link automatically if present
         const params = new URLSearchParams(window.location.search);
         const addCode = params.get('add');
         if (addCode) {
@@ -99,6 +98,7 @@ export default function App() {
   const walkie = useWalkieTalkie({
     identity: walkieIdentity,
     defaultStatus: profile?.radioAutoPlay === false ? 'dnd' : 'available',
+    radioJoinSound: profile?.radioJoinSound ?? 'cb-chirp',
     onAppEvent: handleServerAppEvent,
   });
 
@@ -229,9 +229,7 @@ export default function App() {
                     }
                   }}
                   className={`min-h-[40px] px-3.5 rounded-xl font-display font-bold text-xs flex items-center gap-1.5 transition-colors ${
-                    active
-                      ? 'bg-[#121316] text-white'
-                      : 'text-[#121316] hover:bg-[#ECEAE2]'
+                    active ? 'bg-[#121316] text-white' : 'text-[#121316] hover:bg-[#ECEAE2]'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -241,32 +239,37 @@ export default function App() {
             })}
           </nav>
 
-          {/* Quick Radio Availability Toggle */}
-          <button
-            type="button"
-            onClick={walkie.toggleAvailability}
-            aria-pressed={isDnd}
-            className={`min-h-[40px] px-3 rounded-xl font-display font-bold text-xs flex items-center gap-1.5 border transition-colors shrink-0 ${
-              isDnd
-                ? 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]'
-                : 'bg-[#ECFDF5] text-[#065F46] border-[#10B981]/50'
-            }`}
-          >
-            {isDnd ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isDnd ? 'Radio DND' : 'Radio Open'}</span>
-            <span className="sm:hidden">{isDnd ? 'DND' : 'Open'}</span>
-          </button>
+          {/* Quick Radio Availability + PWA Install */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={walkie.toggleAvailability}
+              aria-pressed={isDnd}
+              className={`min-h-[40px] px-3 rounded-xl font-display font-bold text-xs flex items-center gap-1.5 border transition-colors shrink-0 ${
+                isDnd
+                  ? 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]'
+                  : 'bg-[#ECFDF5] text-[#065F46] border-[#10B981]/50'
+              }`}
+            >
+              {isDnd ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{isDnd ? 'Radio DND' : 'Radio Open'}</span>
+              <span className="sm:hidden">{isDnd ? 'DND' : 'Open'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Background Live Speaker Banner (when someone talks while browsing Games/Chat/Profile) */}
-      {walkie.activeSpeaker && activeTab !== 'radio' && (
+      {/* Background Live Speaker / Hands-Free Banner */}
+      {(walkie.activeSpeaker || walkie.isHandsFreeLive) && activeTab !== 'radio' && (
         <div className="bg-[#121316] text-white border-b border-[#23252C]">
           <div className="max-w-6xl mx-auto px-4 py-2 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Volume2 className="w-4 h-4 text-[#10B981] shrink-0" />
               <p className="text-xs sm:text-sm font-semibold truncate">
-                {walkie.activeSpeaker.displayName} is speaking on Walkie Radio...
+                {walkie.activeSpeaker
+                  ? `${walkie.activeSpeaker.displayName} is speaking on Walkie Radio...`
+                  : 'Hands-Free Mic is live across tabs & outside browser'}
               </p>
             </div>
             <button
@@ -312,6 +315,9 @@ export default function App() {
             onUnlockSpeaker={walkie.unlockSpeakerOnly}
             status={walkie.status}
             onToggleStatus={walkie.toggleAvailability}
+            spatialAudioEnabled={walkie.spatialAudioEnabled}
+            onToggleSpatialAudio={walkie.toggleSpatialAudio}
+            onAuditionFriendSpatial={walkie.auditionFriendSpatial}
             transportMode={walkie.transportMode}
             isConnected={walkie.isConnected}
             friends={walkie.friends}
@@ -319,6 +325,13 @@ export default function App() {
             selectedTargetUid={walkie.selectedTargetUid}
             onSelectTarget={walkie.setSelectedTargetUid}
             isTalking={walkie.isTalking}
+            isHandsFreeLive={walkie.isHandsFreeLive}
+            onToggleHandsFreeLive={walkie.toggleHandsFreeLive}
+            pipSupported={walkie.pipSupported}
+            pipActive={walkie.pipActive}
+            onOpenFloatingRadio={walkie.openFloatingRadioWindow}
+            notificationPermission={walkie.notificationPermission}
+            onRequestNotifications={walkie.requestNotificationPermission}
             talkingSeconds={walkie.talkingSeconds}
             onStartTalking={walkie.startTalking}
             onStopTalking={walkie.stopTalking}
@@ -349,6 +362,8 @@ export default function App() {
         )}
       </main>
 
+      <OfflineIndicator />
+
       {/* Fixed Mobile Bottom Tab Bar (Natural Thumb Zone) */}
       <nav
         aria-label="Primary navigation"
@@ -364,7 +379,7 @@ export default function App() {
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = activeTab === id;
-            const hasLiveSpeaker = id === 'radio' && Boolean(walkie.activeSpeaker);
+            const hasLiveSpeaker = id === 'radio' && Boolean(walkie.activeSpeaker || walkie.isHandsFreeLive);
             return (
               <button
                 key={id}

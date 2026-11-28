@@ -6,8 +6,10 @@ import { getAvatarColor } from '../shared/gameCatalog.ts';
 import { kvGet, kvSet } from './db.ts';
 import {
   getFriendIdsForUser,
+  getFriendshipMetrics,
   getProfileById,
   mountShortDistanceRoutes,
+  recordFriendInteraction,
 } from './shortDistanceApi.ts';
 import type {
   AvailabilityStatus,
@@ -32,6 +34,7 @@ const MAX_AUDIO_DATA_URL_BYTES = 2 * 1024 * 1024;
 const liveProfiles = new Map<string, LiveUserState>();
 const codeToUid = new Map<string, string>();
 const activeSockets = new Map<string, Set<WebSocket>>();
+const voiceInteractThrottle = new Map<string, number>();
 
 function sanitizeText(input: unknown, maxLen: number, fallback: string): string {
   if (typeof input !== 'string') return fallback;
@@ -69,12 +72,14 @@ function sendToUser(uid: string, msg: ServerSignalingWsMessage | Record<string, 
   }
 }
 
-function toPresence(uid: string): WalkieUserPresence | null {
+function toPresence(uid: string, viewerUid?: string): WalkieUserPresence | null {
   const live = liveProfiles.get(uid);
   const dbProfile = getProfileById(uid);
   const isOnline = (activeSockets.get(uid)?.size ?? 0) > 0;
 
   if (!live && !dbProfile) return null;
+
+  const metrics = viewerUid ? getFriendshipMetrics(viewerUid, uid) : undefined;
 
   return {
     uid,
@@ -86,6 +91,8 @@ function toPresence(uid: string): WalkieUserPresence | null {
     isTalking: isOnline ? Boolean(live?.isTalking) : false,
     talkingToUid: isOnline ? (live?.talkingToUid ?? null) : null,
     lastSeen: live?.lastSeen ?? Date.now(),
+    friendshipStrength: metrics?.friendshipStrength,
+    interactionCount: metrics?.interactionCount,
   };
 }
 
@@ -98,7 +105,7 @@ function getUnifiedFriendUids(uid: string): string[] {
 function getFriendsPresence(uid: string): WalkieUserPresence[] {
   const list: WalkieUserPresence[] = [];
   for (const fid of getUnifiedFriendUids(uid)) {
-    const p = toPresence(fid);
+    const p = toPresence(fid, uid);
     if (p) list.push(p);
   }
   return list.sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
@@ -214,6 +221,7 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
         if (!me) return;
 
         if (msg.type === 'presence_update') {
+          const wasTalking = me.isTalking;
           me.displayName = sanitizeText(msg.displayName, 28, me.displayName);
           me.avatarColor = sanitizeText(msg.avatarColor, 20, me.avatarColor);
           me.status = sanitizeStatus(msg.status);
@@ -221,6 +229,27 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           me.talkingToUid = typeof msg.talkingToUid === 'string' ? msg.talkingToUid.slice(0, 64) : null;
           me.lastSeen = Date.now();
           liveProfiles.set(boundUid, me);
+
+          if (!wasTalking && me.isTalking) {
+            const friends = getUnifiedFriendUids(boundUid);
+            const recipients = me.talkingToUid
+              ? friends.filter((f) => f === me.talkingToUid)
+              : friends.filter((f) => (activeSockets.get(f)?.size ?? 0) > 0);
+            const now = Date.now();
+            let bumped = false;
+            for (const fid of recipients) {
+              const pair = boundUid < fid ? `${boundUid}:${fid}` : `${fid}:${boundUid}`;
+              if (now - (voiceInteractThrottle.get(pair) ?? 0) > 6000) {
+                voiceInteractThrottle.set(pair, now);
+                recordFriendInteraction(boundUid, fid, 'voice', 1);
+                bumped = true;
+              }
+            }
+            if (bumped) {
+              sendToUser(boundUid, { type: 'friends_sync', friends: getFriendsPresence(boundUid) });
+            }
+          }
+
           notifyFriendsOf(boundUid);
           return;
         }
@@ -258,7 +287,7 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           kvSet(`wb:friends:${boundUid}`, Array.from(aList));
           kvSet(`wb:friends:${targetUid}`, Array.from(bList));
 
-          const targetPresence = toPresence(targetUid);
+          const targetPresence = toPresence(targetUid, boundUid);
           if (targetPresence) {
             sendMsg(ws, { type: 'friend_added', friend: targetPresence });
           }
@@ -319,10 +348,18 @@ export function attachWalkieSignaling(server: http.Server): WebSocketServer {
           const myFriends = getUnifiedFriendUids(boundUid);
           if (clip.toUid === 'ALL') {
             for (const fid of myFriends) {
+              if ((activeSockets.get(fid)?.size ?? 0) > 0) {
+                recordFriendInteraction(boundUid, fid, 'voice', 1);
+              }
               sendToUser(fid, { type: 'voice_clip', clip });
             }
+            sendToUser(boundUid, { type: 'friends_sync', friends: getFriendsPresence(boundUid) });
+            notifyFriendsOf(boundUid);
           } else if (myFriends.includes(clip.toUid)) {
+            recordFriendInteraction(boundUid, clip.toUid, 'voice', 1);
             sendToUser(clip.toUid, { type: 'voice_clip', clip });
+            sendToUser(boundUid, { type: 'friends_sync', friends: getFriendsPresence(boundUid) });
+            sendToUser(clip.toUid, { type: 'friends_sync', friends: getFriendsPresence(clip.toUid) });
           }
         }
       } catch {

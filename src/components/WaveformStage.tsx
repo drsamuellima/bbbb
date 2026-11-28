@@ -1,6 +1,7 @@
-import { BellOff, Mic, Radio, Volume2 } from 'lucide-react';
+import { BellOff, Headphones, Mic, Radio, Volume2 } from 'lucide-react';
+import { formatPanPosition } from '../lib/spatialAudio';
 import type { ActiveSpeakerInfo } from '../hooks/useWalkieTalkie';
-import type { AvailabilityStatus } from '../../shared/walkieTypes';
+import type { AvailabilityStatus, FriendView } from '../../shared/walkieTypes';
 
 interface WaveformStageProps {
   isTalking: boolean;
@@ -11,6 +12,9 @@ interface WaveformStageProps {
   waveformBars: number[];
   speakerUnlocked: boolean;
   onUnlockSpeaker: () => void;
+  spatialAudioEnabled: boolean;
+  friends: FriendView[];
+  selectedTargetUid: string | 'ALL';
 }
 
 function formatDuration(sec: number): string {
@@ -28,9 +32,25 @@ export function WaveformStage({
   waveformBars,
   speakerUnlocked,
   onUnlockSpeaker,
+  spatialAudioEnabled,
+  friends,
+  selectedTargetUid,
 }: WaveformStageProps) {
   const isDnd = status === 'dnd';
   const mode = isTalking ? 'tx' : activeSpeaker ? 'rx' : isDnd ? 'dnd' : 'idle';
+
+  const focusedFriend =
+    activeSpeaker
+      ? friends.find((f) => f.uid === activeSpeaker.uid) ?? null
+      : selectedTargetUid !== 'ALL'
+        ? friends.find((f) => f.uid === selectedTargetUid) ?? null
+        : null;
+
+  const activePan = activeSpeaker
+    ? activeSpeaker.spatialPan
+    : focusedFriend
+      ? focusedFriend.spatialPan
+      : 0;
 
   return (
     <section
@@ -128,6 +148,61 @@ export function WaveformStage({
             />
           );
         })}
+      </div>
+
+      {/* Stereo Soundstage Spatial Field */}
+      <div className="mt-3.5 pt-3 border-t border-[#23252C] space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[#A1A4AE]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-white/90">
+            <Headphones className="w-3.5 h-3.5 text-[#FF441F]" />
+            {spatialAudioEnabled ? 'Spatial Soundstage' : 'Centered Mono Audio'}
+          </span>
+          <span className="font-mono tabular-nums truncate">
+            {!spatialAudioEnabled
+              ? 'All friends centered'
+              : activeSpeaker
+                ? `${activeSpeaker.displayName} · ${formatPanPosition(activePan)} · Closeness ${activeSpeaker.friendshipStrength}%`
+                : focusedFriend
+                  ? `${focusedFriend.displayName} · ${formatPanPosition(focusedFriend.spatialPan)} · Closeness ${focusedFriend.friendshipStrength}%`
+                  : friends.length > 0
+                    ? 'Closer friends pan toward center'
+                    : 'Add friends to hear stereo depth'}
+          </span>
+        </div>
+
+        <div className="relative h-6 flex items-center select-none">
+          <span className="font-mono text-[10px] text-[#6E7280] w-4 text-left shrink-0">L</span>
+          <div className="relative flex-1 h-1.5 mx-2 rounded-full bg-[#23252C]">
+            <div
+              aria-hidden="true"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 h-3 bg-[#3A3E4A]"
+            />
+            {friends.map((friend) => {
+              const pct = spatialAudioEnabled ? 50 + friend.spatialPan * 50 : 50;
+              const isActive = activeSpeaker?.uid === friend.uid;
+              const isFocus = selectedTargetUid === friend.uid;
+              return (
+                <div
+                  key={friend.uid}
+                  title={`${friend.displayName} · ${formatPanPosition(friend.spatialPan)} · Closeness ${friend.friendshipStrength}%`}
+                  className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#121316] transition-[left,transform] duration-300"
+                  style={{
+                    left: `${Math.max(4, Math.min(96, pct))}%`,
+                    width: isActive ? '14px' : isFocus ? '12px' : '9px',
+                    height: isActive ? '14px' : isFocus ? '12px' : '9px',
+                    backgroundColor: isActive
+                      ? '#10B981'
+                      : friend.online
+                        ? friend.avatarColor
+                        : '#525663',
+                    opacity: friend.online ? 1 : 0.45,
+                  }}
+                />
+              );
+            })}
+          </div>
+          <span className="font-mono text-[10px] text-[#6E7280] w-4 text-right shrink-0">R</span>
+        </div>
       </div>
 
       {!speakerUnlocked && (

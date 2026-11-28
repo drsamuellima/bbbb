@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import { getDb, kvGet, kvSet } from './db.ts';
 import { getAvatarColor, getGameById } from '../shared/gameCatalog.ts';
 import type {
@@ -12,6 +13,15 @@ import type {
   WordBattlePublicRoom,
 } from '../shared/shortDistanceTypes.ts';
 
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
 interface ExtendedProfileMeta {
   friendCode?: string;
   walkieCode?: string;
@@ -19,6 +29,9 @@ interface ExtendedProfileMeta {
   mood?: string;
   accentColor?: string;
   radioAutoPlay?: boolean;
+  radioJoinSound?: string;
+  voiceTrained?: boolean;
+  voiceStylePrompt?: string;
 }
 
 interface PresenceKv {
@@ -141,6 +154,9 @@ function hydrateProfile(row: {
     mood: meta.mood ?? 'Ready to play',
     accentColor: meta.accentColor ?? getAvatarColor(row.avatar),
     radioAutoPlay: meta.radioAutoPlay ?? true,
+    radioJoinSound: meta.radioJoinSound ?? 'cb-chirp',
+    voiceTrained: meta.voiceTrained ?? false,
+    voiceStylePrompt: meta.voiceStylePrompt,
     createdAt: row.created_at,
   };
 }
@@ -190,6 +206,83 @@ export function getFriendIdsForUser(userId: string): string[] {
 
 function chatThreadKey(uidA: string, uidB: string): string {
   return uidA < uidB ? `wb:chat:${uidA}:${uidB}` : `wb:chat:${uidB}:${uidA}`;
+}
+
+function interactionStoreKey(uidA: string, uidB: string): string {
+  return uidA < uidB ? `wb:interactions:${uidA}:${uidB}` : `wb:interactions:${uidB}:${uidA}`;
+}
+
+interface PairInteractionMeta {
+  voiceCount: number;
+  chatCount: number;
+  gameCount: number;
+  lastInteractionAt: number;
+}
+
+export function recordFriendInteraction(
+  uidA: string,
+  uidB: string,
+  kind: 'voice' | 'chat' | 'game',
+  weight = 1
+): void {
+  if (!uidA || !uidB || uidA === uidB) return;
+  const key = interactionStoreKey(uidA, uidB);
+  const current = kvGet<PairInteractionMeta>(key, {
+    voiceCount: 0,
+    chatCount: 0,
+    gameCount: 0,
+    lastInteractionAt: 0,
+  });
+  const inc = Math.max(1, Math.min(10, Math.round(weight)));
+  if (kind === 'voice') current.voiceCount += inc;
+  else if (kind === 'chat') current.chatCount += inc;
+  else current.gameCount += inc;
+  current.lastInteractionAt = Date.now();
+  kvSet(key, current);
+}
+
+export function getFriendshipMetrics(
+  uidA: string,
+  uidB: string
+): { interactionCount: number; friendshipStrength: number } {
+  if (!uidA || !uidB || uidA === uidB) {
+    return { interactionCount: 0, friendshipStrength: 12 };
+  }
+  const stored = kvGet<PairInteractionMeta | null>(interactionStoreKey(uidA, uidB), null);
+  const chatHistory = kvGet<ChatMessageItem[]>(chatThreadKey(uidA, uidB), []);
+  const db = getDb();
+
+  const wbShared = db
+    .prepare(
+      `SELECT COUNT(DISTINCT gp1.room_id) as c
+       FROM game_players gp1
+       JOIN game_players gp2 ON gp1.room_id = gp2.room_id
+       WHERE gp1.user_id = ? AND gp2.user_id = ?`
+    )
+    .get(uidA, uidB) as { c: number } | undefined;
+
+  const cpShared = db
+    .prepare(
+      `SELECT COUNT(DISTINCT cp1.room_id) as c
+       FROM couple_players cp1
+       JOIN couple_players cp2 ON cp1.room_id = cp2.room_id
+       WHERE cp1.user_id = ? AND cp2.user_id = ?`
+    )
+    .get(uidA, uidB) as { c: number } | undefined;
+
+  const chatTotal = Math.max(stored?.chatCount ?? 0, chatHistory.length);
+  const gameTotal = Math.max(stored?.gameCount ?? 0, Number(wbShared?.c ?? 0) + Number(cpShared?.c ?? 0));
+  const voiceTotal = stored?.voiceCount ?? 0;
+
+  const weightedCount = voiceTotal * 2 + chatTotal + gameTotal * 3;
+  const friendshipStrength = Math.max(
+    12,
+    Math.min(100, Math.round(12 + Math.log2(1 + weightedCount) * 16.5))
+  );
+  return {
+    interactionCount: voiceTotal + chatTotal + gameTotal,
+    friendshipStrength,
+  };
 }
 
 function verifyMutationCsrf(req: Request, res: Response, next: NextFunction): void {
@@ -270,6 +363,7 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
     const accentColor = sanitize(req.body?.accentColor, 20, profile.accentColor);
     const radioAutoPlay =
       typeof req.body?.radioAutoPlay === 'boolean' ? req.body.radioAutoPlay : profile.radioAutoPlay;
+    const radioJoinSound = sanitize(req.body?.radioJoinSound, 32, profile.radioJoinSound);
 
     db.prepare('UPDATE profiles SET display_name = ?, avatar = ?, location_label = ? WHERE id = ?').run(
       displayName,
@@ -287,11 +381,63 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
       mood,
       accentColor,
       radioAutoPlay,
+      radioJoinSound,
     });
 
     const updated = getProfileById(profile.userId)!;
     live.notifyFriendsUpdated(getFriendIds(profile.userId));
     res.json({ profile: updated });
+  });
+
+  // Train user voice from 15-second audio recording
+  app.post('/api/profile/voice-train', async (req, res) => {
+    const profile = requireAuth(req, res);
+    if (!profile) return;
+
+    const audioDataUrl = sanitize(req.body?.audioDataUrl, 3 * 1024 * 1024, '');
+    if (!audioDataUrl || !audioDataUrl.startsWith('data:audio/')) {
+      res.status(400).json({ error: 'Valid audio recording required for voice training.' });
+      return;
+    }
+
+    let voiceStylePrompt = 'Warm, expressive voice with clear articulation and friendly cadence';
+    try {
+      const parts = audioDataUrl.split(',');
+      const header = parts[0];
+      const base64Data = parts[1];
+      const mimeMatch = header.match(/data:(.*?);/);
+      const mimeType = mimeMatch ? mimeMatch[1] : 'audio/webm';
+
+      const resp = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            inlineData: {
+              mimeType,
+              data: base64Data,
+            },
+          },
+          {
+            text: 'Analyze this voice sample and return a concise speech style description (under 25 words) capturing the speaker pitch, timbre, tone, and warmth suitable for text-to-speech voice styling.',
+          },
+        ],
+      });
+      if (resp.text && resp.text.trim().length > 3) {
+        voiceStylePrompt = sanitize(resp.text, 140, voiceStylePrompt);
+      }
+    } catch {
+      // Fallback description if model call encounters quota/network issues
+    }
+
+    const ext = kvGet<ExtendedProfileMeta>(`wb:profile_ext:${profile.userId}`, {});
+    kvSet(`wb:profile_ext:${profile.userId}`, {
+      ...ext,
+      voiceTrained: true,
+      voiceStylePrompt,
+    });
+
+    const updated = getProfileById(profile.userId)!;
+    res.json({ profile: updated, voiceStylePrompt });
   });
 
   // Profile stats from SQLite history
@@ -340,6 +486,7 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
     for (const fid of friendIds) {
       const fp = getProfileById(fid);
       if (!fp) continue;
+      const metrics = getFriendshipMetrics(profile.userId, fp.userId);
       friends.push({
         userId: fp.userId,
         friendCode: fp.friendCode,
@@ -354,6 +501,8 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
         radioStatus: live.getRadioStatus(fp.userId),
         isTalking: live.isTalking(fp.userId),
         lastSeenAt: new Date().toISOString(),
+        friendshipStrength: metrics.friendshipStrength,
+        interactionCount: metrics.interactionCount,
       });
     }
 
@@ -472,7 +621,7 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
     res.json({ messages });
   });
 
-  app.post('/api/chat/:friendUid', (req, res) => {
+  app.post('/api/chat/:friendUid', async (req, res) => {
     const profile = requireAuth(req, res);
     if (!profile) return;
     const friendUid = sanitize(req.params.friendUid, 64, '');
@@ -528,6 +677,45 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
         res.status(400).json({ error: 'Message cannot be empty.' });
         return;
       }
+
+      let audioVoiceDataUrl: string | undefined = undefined;
+      const ext = kvGet<ExtendedProfileMeta>(`wb:profile_ext:${profile.userId}`, {});
+      if (ext.voiceTrained && ext.voiceStylePrompt) {
+        try {
+          const ttsRes = await ai.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text,
+                    speechMetadata: {
+                      style: ext.voiceStylePrompt,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Kore' },
+                },
+              },
+            },
+          });
+          const base64Audio =
+            ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (base64Audio) {
+            audioVoiceDataUrl = `data:audio/wav;base64,${base64Audio}`;
+          }
+        } catch {
+          // Graceful fallback without voice audio if TTS fails
+        }
+      }
+
       msg = {
         id: crypto.randomUUID(),
         senderUserId: profile.userId,
@@ -535,13 +723,16 @@ export function mountShortDistanceRoutes(app: Express, live: LiveRadioStatusProv
         senderAvatar: profile.avatar,
         text,
         kind: 'text',
+        audioVoiceDataUrl,
         createdAt: new Date().toISOString(),
       };
     }
 
     const updated = [...messages.slice(-79), msg];
     kvSet(key, updated);
+    recordFriendInteraction(profile.userId, friendUid, 'chat', kind === 'game_invite' ? 2 : 1);
     live.notifyChatUpdated([profile.userId, friendUid]);
+    live.notifyFriendsUpdated([profile.userId, friendUid]);
     res.json({ message: msg, messages: updated });
   });
 
@@ -721,6 +912,12 @@ function joinWordBattleRoom(profile: UserProfile, roomCode: string): WordBattleP
         countRow.c + 1,
         new Date().toISOString()
       );
+      const coPlayers = db
+        .prepare('SELECT user_id FROM game_players WHERE room_id = ? AND user_id != ?')
+        .all(room.id, profile.userId) as Array<{ user_id: string }>;
+      for (const co of coPlayers) {
+        recordFriendInteraction(profile.userId, co.user_id, 'game', 1);
+      }
     }
   }
   return getWordBattlePublicRoom(roomCode);
@@ -1020,6 +1217,12 @@ function joinCoupleGameRoom(profile: UserProfile, roomCode: string): CoupleRoomP
         cnt.c + 1,
         new Date().toISOString()
       );
+      const coPlayers = db
+        .prepare('SELECT user_id FROM couple_players WHERE room_id = ? AND user_id != ?')
+        .all(room.id, profile.userId) as Array<{ user_id: string }>;
+      for (const co of coPlayers) {
+        recordFriendInteraction(profile.userId, co.user_id, 'game', 1);
+      }
     }
   }
   return getCouplePublicRoom(roomCode);
